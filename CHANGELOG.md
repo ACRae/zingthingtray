@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0 — 2026-12-19
+
+### Added
+
+* New yellow **folder issues** icon state: a yellow disc with a white `(!)` badge in the same
+  bottom-right bubble position used by the syncing spinner. It is shown when any folder is out of
+  sync (`needBytes > 0` or `needTotalItems > 0`) or reports an error (folder state `error`,
+  `errors > 0`, `pullErrors > 0`, `watchError`, error text).
+
+### Changed
+
+* Red is now reserved for Syncthing-level API errors: the API is reachable but authentication,
+  an HTTP status, the health check or a malformed response fails. Unreachable stays gray.
+* Icon priority is now offline (gray) > API error (red) > syncing (blue spinner) > folder issues
+  (yellow `(!)`) > ok (green), so syncing wins over folder issues while a sync is running.
+* The poller now also reads `needTotalItems` from `/rest/db/status` and classifies API failures
+  separately from transport failures.
+
 ## 0.1.2 — 2026-12-19
 
 ### Fixed

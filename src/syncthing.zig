@@ -33,12 +33,22 @@ pub const Syncthing = struct {
         var backoff_ms: i64 = initial_backoff_ms;
         while (true) {
             self.session(&backoff_ms) catch |err| {
-                const was_offline = self.shared.readIconState() == .offline;
-                self.publish(.{ .api = .offline });
-                if (was_offline) {
-                    std.log.debug("syncthing still unreachable: {t}", .{err});
+                const api_error = isApiError(err);
+                const new_state: state_mod.State = if (api_error)
+                    .{ .api = .api_error }
+                else
+                    .{ .api = .offline };
+                const before = self.shared.readIconState();
+                self.publish(new_state);
+                const after = self.shared.readIconState();
+                if (after != before) {
+                    if (api_error) {
+                        std.log.warn("syncthing API error: {t}", .{err});
+                    } else {
+                        std.log.warn("syncthing unreachable: {t}", .{err});
+                    }
                 } else {
-                    std.log.warn("syncthing unreachable: {t}", .{err});
+                    std.log.debug("syncthing retry failed: {t}", .{err});
                 }
                 self.io.sleep(Io.Duration.fromMilliseconds(backoff_ms), .awake) catch {};
                 backoff_ms = @min(backoff_ms * 2, max_backoff_ms);
@@ -82,7 +92,7 @@ pub const Syncthing = struct {
             const resp = try self.get(arena, path, true);
             if (resp.status == 401 or resp.status == 403) return error.ApiUnauthorized;
             if (!isOk(resp.status)) return error.HttpStatus;
-            const parsed = try std.json.parseFromSliceLeaky(std.json.Value, arena, resp.body, .{});
+            const parsed = std.json.parseFromSliceLeaky(std.json.Value, arena, resp.body, .{}) catch return error.BadResponse;
             const events = switch (parsed) {
                 .array => |a| a,
                 else => return error.BadResponse,
@@ -117,7 +127,7 @@ pub const Syncthing = struct {
         const resp = try self.get(arena, path, true);
         if (resp.status == 401 or resp.status == 403) return error.ApiUnauthorized;
         if (!isOk(resp.status)) return error.HttpStatus;
-        const parsed = try std.json.parseFromSliceLeaky(std.json.Value, arena, resp.body, .{});
+        const parsed = std.json.parseFromSliceLeaky(std.json.Value, arena, resp.body, .{}) catch return error.BadResponse;
         const events = switch (parsed) {
             .array => |a| a,
             else => return error.BadResponse,
@@ -144,7 +154,7 @@ pub const Syncthing = struct {
         const folders_resp = try self.get(arena, "/rest/config/folders", true);
         if (folders_resp.status == 401 or folders_resp.status == 403) return error.ApiUnauthorized;
         if (!isOk(folders_resp.status)) return error.HttpStatus;
-        const folders_json = try std.json.parseFromSliceLeaky(std.json.Value, arena, folders_resp.body, .{});
+        const folders_json = std.json.parseFromSliceLeaky(std.json.Value, arena, folders_resp.body, .{}) catch return error.BadResponse;
         const folders_arr = switch (folders_json) {
             .array => |a| a,
             else => return error.BadResponse,
@@ -173,7 +183,7 @@ pub const Syncthing = struct {
             const status_resp = try self.get(arena, status_path, true);
             if (status_resp.status == 401 or status_resp.status == 403) return error.ApiUnauthorized;
             if (!isOk(status_resp.status)) return error.HttpStatus;
-            const status = try std.json.parseFromSliceLeaky(std.json.Value, arena, status_resp.body, .{});
+            const status = std.json.parseFromSliceLeaky(std.json.Value, arena, status_resp.body, .{}) catch return error.BadResponse;
             const st_obj = switch (status) {
                 .object => |o| o,
                 else => return error.BadResponse,
@@ -186,6 +196,7 @@ pub const Syncthing = struct {
                 .paused = paused,
                 .sync_state = state_mod.FolderSyncState.fromString(jsonString(st_obj, "state") orelse "unknown"),
                 .need_bytes = jsonInt(st_obj, "needBytes") orelse 0,
+                .need_items = jsonInt(st_obj, "needTotalItems") orelse 0,
                 .errors = jsonInt(st_obj, "errors") orelse 0,
                 .pull_errors = jsonInt(st_obj, "pullErrors") orelse 0,
                 .watch_error = jsonString(st_obj, "watchError") orelse "",
@@ -201,7 +212,7 @@ pub const Syncthing = struct {
 
         const conns_resp = try self.get(arena, "/rest/system/connections", true);
         if (!isOk(conns_resp.status)) return error.HttpStatus;
-        const conns_json = try std.json.parseFromSliceLeaky(std.json.Value, arena, conns_resp.body, .{});
+        const conns_json = std.json.parseFromSliceLeaky(std.json.Value, arena, conns_resp.body, .{}) catch return error.BadResponse;
         const conns_root = switch (conns_json) {
             .object => |o| o,
             else => return error.BadResponse,
@@ -297,6 +308,16 @@ const Response = struct {
     body: []u8,
 };
 
+/// Errors that mean Syncthing is reachable but its REST API is failing
+/// (authentication, HTTP status, health check or a malformed response).
+/// Everything else (connection refused, timeouts, resets) is "unreachable".
+fn isApiError(err: anyerror) bool {
+    return err == error.ApiUnauthorized or
+        err == error.HttpStatus or
+        err == error.ApiUnavailable or
+        err == error.BadResponse;
+}
+
 fn isOk(status: u16) bool {
     return status >= 200 and status < 300;
 }
@@ -308,6 +329,7 @@ const FolderSpec = struct {
     paused: bool,
     sync_state: state_mod.FolderSyncState,
     need_bytes: i64,
+    need_items: i64,
     errors: i64,
     pull_errors: i64,
     watch_error: []const u8,
@@ -332,6 +354,7 @@ fn makeFolder(alloc: Allocator, spec: FolderSpec) !state_mod.Folder {
         .paused = spec.paused,
         .sync_state = spec.sync_state,
         .need_bytes = spec.need_bytes,
+        .need_items = spec.need_items,
         .errors = spec.errors,
         .pull_errors = spec.pull_errors,
         .watch_error = watch_error,

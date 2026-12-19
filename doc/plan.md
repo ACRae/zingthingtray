@@ -93,12 +93,16 @@ swaybar  ◀──D-Bus signals/props──  tray.zig (thread A, D-Bus loop)  �
 
 | Icon | State | Derived from |
 |---|---|---|
-| green | ok | API reachable, no folder in `error`, no pull/watch errors |
-| blue, animated | syncing | any folder `state` in {`scanning`, `scan-waiting`, `sync-preparing`, `syncing`, `sync-waiting`} |
-| red | error | API reachable but any folder in `error`, `errors > 0`, `pullErrors > 0`, `watchError` set, or Syncthing starting failed |
-| gray | offline | API unreachable (connection refused, timeout, non-2xx, bad key) |
+| green | ok | API reachable, no folder syncing or with issues |
+| yellow, `(!)` badge in the spinner corner | issues | API reachable, any folder out of sync (`needBytes > 0` or `needTotalItems > 0`) or with a folder error (`state == error`, `errors > 0`, `pullErrors > 0`, `watchError` or `error` text) |
+| blue, animated spinner | syncing | any folder `state` in {`scanning`, `scan-waiting`, `sync-preparing`, `syncing`, `sync-waiting`} |
+| red, `(!)` badge in the spinner corner | error | API reachable but the REST API fails (401/403 bad key, non-2xx HTTP status, health failure, malformed JSON) |
+| gray | offline | API unreachable (connection refused, timeout, connection reset/closed) |
 
-Priority: offline > error > syncing > ok. The animation timer runs only while syncing.
+Priority: offline > API error > syncing > folder issues > ok: syncing (blue) wins over folder
+issues (yellow) while a sync runs. Both yellow and red use the same bottom-right dark bubble
+position as the syncing spinner, with an exclamation mark instead of the rotating arc. The
+animation timer runs only while syncing.
 
 ### Configuration
 

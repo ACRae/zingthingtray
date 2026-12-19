@@ -14,8 +14,14 @@ trays support. It is developed and tested on NixOS + sway.
 * One tray icon with the Syncthing mark, tinted by state:
   * **green** — in sync;
   * **blue, with a rotating spinner** — at least one folder is scanning or syncing;
-  * **red, with an exclamation badge** — a folder or Syncthing reports an error;
+  * **yellow, with a `(!)` badge** — at least one folder has issues (out of sync or reporting
+    errors), shown in the same corner badge position as the spinner;
+  * **red, with an exclamation badge** — Syncthing's REST API is reachable but returns an error
+    (rejected key, HTTP error, malformed response);
   * **gray** — Syncthing's REST API is unreachable.
+
+  Priority: gray (offline) > red (API error) > blue (syncing) > yellow (folder issues) > green
+  (ok). Syncing therefore wins over folder issues while a sync is running.
 * Left-click (`Activate`) opens the Syncthing web UI via `xdg-open`; other buttons are no-ops.
 * Push-style updates through Syncthing's `/rest/events` long-poll; no periodic polling.
 * Zero configuration: the REST address, API key and TLS certificate are discovered from

@@ -40,7 +40,7 @@ src/dbus/           wire.zig (marshal/demarshal), conn.zig (auth, Hello, dispatc
 src/tray.zig        StatusNotifierItem properties, methods, signals, watcher registration
 src/config.zig      flags/env + Syncthing config.xml discovery (address, apikey, tls, cert)
 src/syncthing.zig   HTTP(S) client, bootstrap, /rest/events long-poll, backoff (poller thread)
-src/state.zig       Shared snapshot: Api health + []Folder -> icon state (offline>error>sync>ok)
+src/state.zig       Shared snapshot: Api health + []Folder -> icon state (offline>api_error>sync>issues>ok)
 src/icon.zig        procedural pixmap renderer (premultiplied ARGB32), state colors, spinner
 build.zig(+.zon)    build; `zig build test` runs unit tests
 flake.nix           packages.default (zigStdenv + zig.hook, ReleaseSafe), devShell, home-manager module
@@ -166,8 +166,11 @@ Full details and snippets: `doc/zig-0.17.md`. Highlights:
   `types`; `events=` returns an empty body on 2.2.0. Event ids restart with the Syncthing
   process. Bootstrap with `/rest/config/folders`, `/rest/db/status?folder=`,
   `/rest/system/connections`.
-* Folder state priority for the icon: offline (gray) > error (red) > syncing (blue, animated) >
-  ok (green). Derive from `Api` health + `[]Folder` so per-folder icons can be added later.
+* Icon state priority: offline (gray, transport unreachable) > API error (red, auth/HTTP/parse/
+  health failures) > syncing (blue spinner) > folder issues (yellow `(!)`: out of sync
+  `needBytes`/`needTotalItems > 0`, or folder error conditions) > ok (green). Yellow and red
+  reuse the spinner's bottom-right bubble position with an exclamation mark. Derive from `Api`
+  health + `[]Folder` so per-folder icons can be added later.
 * Icons are procedural (`src/icon.zig`), MIT-clean and asset-free. Do not copy icons from
   syncthingtray (GPL-2.0, generated SVG) or the Syncthing logo (MPL-2.0, trademark); see D5 in
   `doc/plan.md`.

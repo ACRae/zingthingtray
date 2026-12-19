@@ -17,6 +17,9 @@ const Allocator = std.mem.Allocator;
 pub const State = enum {
     ok,
     syncing,
+    /// At least one folder has issues (out of sync or reporting an error).
+    issues,
+    /// Syncthing's REST API is reachable but reports a Syncthing-level error.
     @"error",
     offline,
 };
@@ -46,6 +49,7 @@ pub fn colorForState(state: State) Rgba {
     return switch (state) {
         .ok => .{ .r = 0x40, .g = 0xc0, .b = 0x57 }, // green
         .syncing => .{ .r = 0x33, .g = 0x9a, .b = 0xf0 }, // blue
+        .issues => .{ .r = 0xf5, .g = 0xc2, .b = 0x3a }, // yellow
         .@"error" => .{ .r = 0xfa, .g = 0x52, .b = 0x52 }, // red
         .offline => .{ .r = 0x86, .g = 0x8e, .b = 0x96 }, // gray
     };
@@ -192,7 +196,7 @@ pub fn renderIcon(gpa: Allocator, size: i32, state: State, frame: u32) !Pixmap {
     const top = mix(base, WHITE, 0.14);
     const bottom = mix(base, .{ .r = 0.0, .g = 0.0, .b = 0.0 }, 0.12);
 
-    const has_bubble = state == .syncing or state == .@"error";
+    const has_bubble = state == .syncing or state == .issues or state == .@"error";
     const spinner_start = -std.math.pi / 2.0 +
         @as(f64, @floatFromInt(frame % sync_frame_count)) * (2.0 * std.math.pi / @as(f64, @floatFromInt(sync_frame_count)));
     const spinner_span = 4.0; // radians, ~229 degrees
@@ -344,7 +348,7 @@ test "error and ok icons differ" {
 }
 
 test "state colors are distinct" {
-    const states = [_]State{ .ok, .syncing, .@"error", .offline };
+    const states = [_]State{ .ok, .syncing, .issues, .@"error", .offline };
     for (states, 0..) |a, i| {
         for (states[i + 1 ..]) |b| {
             const ca = colorForState(a);
@@ -359,4 +363,41 @@ test "renderIcon rejects invalid sizes" {
     const gpa = testing.allocator;
     try testing.expectError(error.InvalidSize, renderIcon(gpa, 0, .ok, 0));
     try testing.expectError(error.InvalidSize, renderIcon(gpa, -4, .ok, 0));
+}
+
+test "issues and error draw the exclamation bubble at the spinner position" {
+    const gpa = testing.allocator;
+    const size: i32 = 32;
+    const ok = try renderIcon(gpa, size, .ok, 0);
+    defer gpa.free(ok.argb);
+    const issues = try renderIcon(gpa, size, .issues, 0);
+    defer gpa.free(issues.argb);
+    const err = try renderIcon(gpa, size, .@"error", 0);
+    defer gpa.free(err.argb);
+    const sync = try renderIcon(gpa, size, .syncing, 0);
+    defer gpa.free(sync.argb);
+
+    // Bubble centre is (0.735, 0.735); a point inside the bubble but away
+    // from the exclamation bar is the dark bubble background for both
+    // issues and error, and not dark in the ok icon.
+    const bx: usize = 18;
+    const by: usize = 18;
+    const ok_px = pixel(ok, bx, by);
+    const issues_px = pixel(issues, bx, by);
+    const err_px = pixel(err, bx, by);
+    const sync_px = pixel(sync, bx, by);
+
+    try testing.expect(issues_px[0] == 255 and issues_px[1] < 60 and issues_px[2] < 60 and issues_px[3] < 60);
+    try testing.expect(err_px[0] == 255 and err_px[1] < 60 and err_px[2] < 60 and err_px[3] < 60);
+    // Spinner bubble is dark at the same spot too.
+    try testing.expect(sync_px[0] == 255 and sync_px[1] < 60 and sync_px[2] < 60 and sync_px[3] < 60);
+    // The ok icon has the white node from the Syncthing mark there instead.
+    try testing.expect(ok_px[1] > 150 or ok_px[2] > 80);
+
+    // Issue and error icons differ only by the disc color (yellow vs red).
+    try testing.expect(!std.mem.eql(u8, issues.argb, err.argb));
+    const issues_center = pixel(issues, 16, 8);
+    const err_center = pixel(err, 16, 8);
+    try testing.expect(issues_center[1] > issues_center[3]); // yellow: g > b
+    try testing.expect(err_center[1] > err_center[2] + 100); // red: r > g
 }

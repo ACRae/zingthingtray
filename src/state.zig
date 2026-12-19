@@ -12,6 +12,9 @@ const icon = @import("icon.zig");
 pub const ApiState = enum {
     online,
     offline,
+    /// Syncthing is reachable but the REST API returned an error (auth, HTTP
+    /// status, malformed response).
+    api_error,
 };
 
 pub const FolderSyncState = enum {
@@ -56,6 +59,7 @@ pub const Folder = struct {
     paused: bool = false,
     sync_state: FolderSyncState = .unknown,
     need_bytes: i64 = 0,
+    need_items: i64 = 0,
     errors: i64 = 0,
     pull_errors: i64 = 0,
     watch_error: []u8,
@@ -74,6 +78,16 @@ pub const Folder = struct {
         return self.sync_state.isError() or self.errors > 0 or self.pull_errors > 0 or
             self.watch_error.len > 0 or self.error_text.len > 0;
     }
+
+    /// A folder is out of sync when Syncthing still needs items for it locally.
+    pub fn isOutOfSync(self: Folder) bool {
+        return self.need_bytes > 0 or self.need_items > 0;
+    }
+
+    /// "Folder with issues": out of sync or reporting errors.
+    pub fn hasIssues(self: Folder) bool {
+        return self.hasError() or self.isOutOfSync();
+    }
 };
 
 pub const State = struct {
@@ -88,15 +102,23 @@ pub const State = struct {
         self.* = .{};
     }
 
-    /// Aggregated icon state: offline > error > syncing > ok.
+    /// Aggregated icon state: offline > API error > syncing > folder issues > ok.
     pub fn iconState(self: State) icon.State {
-        if (self.api == .offline) return .offline;
-        var syncing = false;
-        for (self.folders) |f| {
-            if (f.hasError()) return .@"error";
-            if (f.sync_state.isSyncing()) syncing = true;
-        }
-        return if (syncing) .syncing else .ok;
+        return switch (self.api) {
+            .offline => .offline,
+            .api_error => .@"error",
+            .online => blk: {
+                var syncing = false;
+                var issues = false;
+                for (self.folders) |f| {
+                    if (f.sync_state.isSyncing()) syncing = true;
+                    if (f.hasIssues()) issues = true;
+                }
+                if (syncing) break :blk .syncing;
+                if (issues) break :blk .issues;
+                break :blk .ok;
+            },
+        };
     }
 };
 
@@ -159,9 +181,8 @@ fn testFolder(gpa: Allocator, id: []const u8, sync_state: FolderSyncState, error
     };
 }
 
-test "iconState priority: offline > error > syncing > ok" {
+test "iconState priority: offline > API error > syncing > issues > ok" {
     const gpa = testing.allocator;
-
     try testing.expectEqual(icon.State.offline, (State{}).iconState());
 
     const folders = try gpa.alloc(Folder, 1);
@@ -173,20 +194,34 @@ test "iconState priority: offline > error > syncing > ok" {
     var state: State = .{ .api = .online, .folders = folders };
     try testing.expectEqual(icon.State.ok, state.iconState());
 
+    // Out of sync (needBytes / needTotalItems) is a folder issue: yellow.
+    folders[0].need_bytes = 10;
+    try testing.expectEqual(icon.State.issues, state.iconState());
+    folders[0].need_bytes = 0;
+    folders[0].need_items = 1;
+    try testing.expectEqual(icon.State.issues, state.iconState());
+
+    // Syncing wins over folder issues.
     folders[0].sync_state = .syncing;
     try testing.expectEqual(icon.State.syncing, state.iconState());
     folders[0].sync_state = .scanning;
     try testing.expectEqual(icon.State.syncing, state.iconState());
 
-    folders[0].pull_errors = 1;
-    try testing.expectEqual(icon.State.@"error", state.iconState());
-    folders[0].pull_errors = 0;
-    folders[0].sync_state = .@"error";
+    // Syncthing-level API errors are red and win over syncing.
+    state.api = .api_error;
     try testing.expectEqual(icon.State.@"error", state.iconState());
 
-    folders[0].sync_state = .idle;
+    // Unreachable is gray and wins over API error.
     state.api = .offline;
     try testing.expectEqual(icon.State.offline, state.iconState());
+
+    // Folder errors are folder issues (yellow), not red.
+    state.api = .online;
+    folders[0].sync_state = .@"error";
+    try testing.expectEqual(icon.State.issues, state.iconState());
+    folders[0].sync_state = .idle;
+    folders[0].pull_errors = 1;
+    try testing.expectEqual(icon.State.issues, state.iconState());
 }
 
 test "iconState reacts to error fields" {
@@ -200,20 +235,20 @@ test "iconState reacts to error fields" {
     const state: State = .{ .api = .online, .folders = folders };
 
     folders[0].errors = 2;
-    try testing.expectEqual(icon.State.@"error", state.iconState());
+    try testing.expectEqual(icon.State.issues, state.iconState());
     folders[0].errors = 0;
     try testing.expectEqual(icon.State.ok, state.iconState());
 
     gpa.free(folders[0].watch_error);
     folders[0].watch_error = try gpa.dupe(u8, "permission denied");
-    try testing.expectEqual(icon.State.@"error", state.iconState());
+    try testing.expectEqual(icon.State.issues, state.iconState());
     gpa.free(folders[0].watch_error);
     folders[0].watch_error = try gpa.dupe(u8, "");
     try testing.expectEqual(icon.State.ok, state.iconState());
 
     gpa.free(folders[0].error_text);
     folders[0].error_text = try gpa.dupe(u8, "boom");
-    try testing.expectEqual(icon.State.@"error", state.iconState());
+    try testing.expectEqual(icon.State.issues, state.iconState());
 }
 
 test "Shared.replace frees the previous snapshot" {
@@ -231,6 +266,9 @@ test "Shared.replace frees the previous snapshot" {
     shared.replace(.{ .api = .online, .folders = try gpa.dupe(Folder, &second_folders) });
     try testing.expectEqual(icon.State.syncing, shared.readIconState());
     try testing.expectEqual(@as(u64, 2), shared.getVersion());
+
+    shared.replace(.{ .api = .api_error });
+    try testing.expectEqual(icon.State.@"error", shared.readIconState());
 
     shared.replace(.{ .api = .offline });
     try testing.expectEqual(icon.State.offline, shared.readIconState());
