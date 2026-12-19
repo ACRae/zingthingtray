@@ -78,6 +78,8 @@ fn runTray(init: std.process.Init) !void {
             const remaining = tray.sync_frame_interval_ms - elapsed;
             poll_timeout = if (remaining <= 1) 1 else @intCast(@min(remaining, 250));
         }
+        // Wake soon to resolve a debounced watcher change.
+        if (t.hasPendingWatcherChange()) poll_timeout = @min(poll_timeout, 50);
         _ = conn.poll(poll_timeout) catch |err| switch (err) {
             error.ConnectionClosed => break,
             else => return err,
@@ -85,6 +87,7 @@ fn runTray(init: std.process.Init) !void {
         const istate = shared.readIconState();
         const prev_state = t.state;
         t.setState(istate) catch |err| std.log.warn("failed to update tray icon: {t}", .{err});
+        t.tick() catch |err| std.log.warn("watcher refresh failed: {t}", .{err});
         if (istate != prev_state) last_frame = Io.Clock.awake.now(io);
         if (istate == .syncing) {
             const elapsed = last_frame.untilNow(io, .awake).toMilliseconds();

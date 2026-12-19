@@ -117,8 +117,10 @@ Precedence: command-line flags > environment variables > discovered values > def
 
 * API down: icon gray, reconnect with exponential backoff capped at 30 s; a 410/overflow on
   `since` triggers a re-bootstrap.
-* swaybar/sway restart: monitor `NameOwnerChanged` for `org.kde.StatusNotifierWatcher` and
-  re-register the item; re-registering also re-sends the current icon.
+* swaybar/sway restart: monitor `NameOwnerChanged` for both
+  `org.kde.StatusNotifierWatcher` and `org.freedesktop.StatusNotifierWatcher`, debounce the
+  change (200 ms), then register with the preferred available watcher (KDE, else freedesktop)
+  and re-send the current icon; switching protocol releases the old service name.
 * Syncthing restart: events buffer restarts; treat like bootstrap.
 * Malformed messages from the bus are logged and dropped, never fatal.
 

@@ -168,6 +168,21 @@ pub const Connection = struct {
         };
     }
 
+    /// Releases a well-known bus name previously obtained with RequestName.
+    pub fn releaseName(self: *Connection, name: []const u8) !void {
+        var arena_state = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena_state.deinit();
+        const reply = try self.call(arena_state.allocator(), .{
+            .msg_type = .method_call,
+            .path = "/org/freedesktop/DBus",
+            .interface = "org.freedesktop.DBus",
+            .member = "ReleaseName",
+            .destination = "org.freedesktop.DBus",
+            .body = &.{.{ .string = name }},
+        }, default_call_timeout_ms);
+        if (reply.msg_type != .method_return) return error.DBusCallFailed;
+    }
+
     /// Sends a method return for `call_msg` with the given body.
     pub fn sendReturn(self: *Connection, call_msg: wire.Message, body: []const wire.Value) !void {
         if (call_msg.flags.no_reply_expected) return;

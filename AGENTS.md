@@ -154,6 +154,11 @@ Full details and snippets: `doc/zig-0.17.md`. Highlights:
   **ignores `ToolTip`** and has no dbusmenu rendering. Do not rely on tooltips, menus, or
   `IconName` lookups (NixOS has no `/usr/share/icons`): ship `IconPixmap` values at several
   sizes. Details in `doc/protocols.md`.
+* Tray watcher: prefer `org.kde.StatusNotifierWatcher`; fall back to
+  `org.freedesktop.StatusNotifierWatcher` (freedesktop service name and
+  `org.freedesktop.StatusNotifierItem` interface) when KDE is absent. Watcher ownership changes
+  are debounced 200 ms and switching protocol releases the old service name (`ReleaseName`);
+  signals such as `NewIcon` must be emitted on the active protocol's item interface.
 * Syncthing is v2.2.0 at `http://127.0.0.1:8384`, `tls="false"` on this machine, API key in
   `<gui><apikey>` of `~/.config/syncthing/config.xml` (or `~/.local/state/syncthing/config.xml`).
   **Never log or print the API key**; redact it in diagnostics.

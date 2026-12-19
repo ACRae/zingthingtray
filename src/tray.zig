@@ -18,12 +18,9 @@ pub const item_path = "/StatusNotifierItem";
 pub const item_interface = "org.kde.StatusNotifierItem";
 pub const legacy_item_interface = "org.freedesktop.StatusNotifierItem";
 pub const properties_interface = "org.freedesktop.DBus.Properties";
-// TODO: fall back to org.freedesktop.StatusNotifierWatcher (and the
-// org.freedesktop.StatusNotifierItem interface) on hosts that do not implement
-// the org.kde watcher. swaybar implements both, so the kde watcher is enough here.
-pub const watcher_name = "org.kde.StatusNotifierWatcher";
+pub const kde_watcher_name = "org.kde.StatusNotifierWatcher";
+pub const freedesktop_watcher_name = "org.freedesktop.StatusNotifierWatcher";
 pub const watcher_path = "/StatusNotifierWatcher";
-pub const watcher_interface = "org.kde.StatusNotifierWatcher";
 pub const dbus_name = "org.freedesktop.DBus";
 pub const dbus_path = "/org/freedesktop/DBus";
 pub const dbus_interface = "org.freedesktop.DBus";
@@ -33,6 +30,42 @@ pub const item_title = "zingthingtray";
 pub const default_gui_url = "http://127.0.0.1:8384";
 /// Time between syncing spinner frames (400 ms ≈ 2.5 fps).
 pub const sync_frame_interval_ms: i64 = 400;
+/// How long to wait after a watcher ownership change before choosing a watcher,
+/// so a host that publishes both watchers (swaybar creates the freedesktop one
+/// first) is handled without registering twice.
+pub const watcher_debounce_ms: i64 = 200;
+
+/// The two StatusNotifierItem protocol namespaces. KDE is preferred when both
+/// watchers exist; the freedesktop namespace is the fallback.
+pub const Protocol = enum {
+    kde,
+    freedesktop,
+
+    pub fn watcherName(self: Protocol) []const u8 {
+        return switch (self) {
+            .kde => kde_watcher_name,
+            .freedesktop => freedesktop_watcher_name,
+        };
+    }
+
+    pub fn watcherInterface(self: Protocol) []const u8 {
+        return self.watcherName();
+    }
+
+    pub fn itemInterface(self: Protocol) []const u8 {
+        return switch (self) {
+            .kde => item_interface,
+            .freedesktop => legacy_item_interface,
+        };
+    }
+
+    pub fn servicePrefix(self: Protocol) []const u8 {
+        return switch (self) {
+            .kde => "org.kde.StatusNotifierItem",
+            .freedesktop => "org.freedesktop.StatusNotifierItem",
+        };
+    }
+};
 
 const property_names = [_][]const u8{
     "Category",
@@ -58,8 +91,13 @@ pub const Tray = struct {
     state: icon.State = .offline,
     /// Current animation frame for the syncing spinner (0..sync_frame_count-1).
     frame: u32 = 0,
+    /// Protocol we are registered with (valid when `registered` is true).
+    protocol: Protocol = .kde,
     registered: bool = false,
     service_name: ?[]u8 = null,
+    /// Set on watcher ownership changes; `tick` resolves them after a debounce.
+    watcher_dirty: bool = false,
+    watcher_changed_at: ?Io.Timestamp = null,
 
     pub fn init(io: Io, gpa: Allocator, conn: *conn_mod.Connection, gui_url: []const u8) Tray {
         return .{ .io = io, .gpa = gpa, .conn = conn, .gui_url = gui_url };
@@ -70,34 +108,20 @@ pub const Tray = struct {
         self.service_name = null;
     }
 
-    /// Owns the SNI bus name, subscribes to watcher changes and registers
-    /// with the watcher if it is already on the bus.
+    /// Subscribes to watcher ownership changes and registers immediately with
+    /// the preferred watcher that is already on the bus.
     pub fn start(self: *Tray) !void {
-        const name = try self.gpa.print("org.kde.StatusNotifierItem-{d}-1", .{std.os.linux.getpid()});
-        self.service_name = name;
-        const reply = try self.conn.requestName(name, .{ .do_not_queue = true });
-        if (reply != .primary_owner and reply != .already_owner) {
-            std.log.warn("could not own {s}: reply {d}", .{ name, @backingInt(reply) });
-        }
-
-        // React to sway start/reload: the watcher name appearing means a new
-        // tray host is ready to accept items.
+        // React to sway start/reload and to either tray host protocol appearing.
         try self.conn.addMatch("type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.kde.StatusNotifierWatcher'");
-
-        if (try self.watcherPresent()) {
-            self.registerWithWatcher() catch |err| {
-                std.log.warn("watcher registration failed: {t}", .{err});
-            };
-        } else {
-            std.log.info("no {s} on the bus yet; waiting", .{watcher_name});
-        }
+        try self.conn.addMatch("type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.StatusNotifierWatcher'");
+        self.selectAndRegister();
     }
 
     pub fn setState(self: *Tray, state: icon.State) !void {
         if (self.state == state) return;
         self.state = state;
         self.frame = 0;
-        try self.conn.emitSignal(item_path, item_interface, "NewIcon", &.{});
+        if (self.registered) try self.emitNewIcon();
     }
 
     /// Advances the syncing spinner and tells the tray host to re-fetch the
@@ -106,9 +130,29 @@ pub const Tray = struct {
     pub fn advanceFrame(self: *Tray) !void {
         if (self.state != .syncing) return;
         self.frame = (self.frame + 1) % icon.sync_frame_count;
-        if (self.registered) {
-            try self.conn.emitSignal(item_path, item_interface, "NewIcon", &.{});
+        if (self.registered) try self.emitNewIcon();
+    }
+
+    fn emitNewIcon(self: *Tray) !void {
+        try self.conn.emitSignal(item_path, self.protocol.itemInterface(), "NewIcon", &.{});
+    }
+
+    /// True when a watcher ownership change is waiting for the debounce timer.
+    pub fn hasPendingWatcherChange(self: *const Tray) bool {
+        return self.watcher_dirty;
+    }
+
+    /// Resolves watcher ownership changes after the debounce delay. Called on
+    /// every D-Bus loop tick.
+    pub fn tick(self: *Tray) !void {
+        if (!self.watcher_dirty) return;
+        if (self.watcher_changed_at) |at| {
+            const elapsed = at.untilNow(self.io, .awake).toMilliseconds();
+            if (elapsed < watcher_debounce_ms) return;
         }
+        self.watcher_dirty = false;
+        self.watcher_changed_at = null;
+        self.selectAndRegister();
     }
 
     // -- callbacks ----------------------------------------------------------
@@ -121,26 +165,30 @@ pub const Tray = struct {
         };
     }
 
-    /// Handler callback for signals (watcher owner changes).
+    /// Handler callback for signals (watcher owner changes). The actual
+    /// re-selection is debounced through `tick` so a host publishing both
+    /// watchers (freedesktop first, then kde) never produces two items.
     pub fn onSignal(self: *Tray, msg: wire.Message) void {
         if (!std.mem.eql(u8, msg.interface orelse "", dbus_interface)) return;
         if (!std.mem.eql(u8, msg.member orelse "", "NameOwnerChanged")) return;
         if (msg.body.len != 3) return;
         const name = valueString(msg.body[0]) orelse return;
+        const old_owner = valueString(msg.body[1]) orelse return;
         const new_owner = valueString(msg.body[2]) orelse return;
-        if (!std.mem.eql(u8, name, watcher_name)) return;
-        if (new_owner.len == 0) {
+        const proto = watcherProtocol(name) orelse return;
+
+        // Owner vanished or was replaced: our registration with that watcher
+        // is gone and must be repeated when a watcher is available again.
+        if (self.protocol == proto and (old_owner.len > 0 or new_owner.len == 0)) {
             self.registered = false;
-            return;
         }
-        self.registerWithWatcher() catch |err| {
-            std.log.warn("watcher registration failed: {t}", .{err});
-        };
+        self.watcher_dirty = true;
+        self.watcher_changed_at = Io.Clock.awake.now(self.io);
     }
 
     // -- registration -------------------------------------------------------
 
-    fn watcherPresent(self: *Tray) !bool {
+    fn watcherPresent(self: *Tray, proto: Protocol) !bool {
         var arena_state = std.heap.ArenaAllocator.init(self.gpa);
         defer arena_state.deinit();
         const reply = try self.conn.call(arena_state.allocator(), .{
@@ -149,7 +197,7 @@ pub const Tray = struct {
             .interface = dbus_interface,
             .member = "NameHasOwner",
             .destination = dbus_name,
-            .body = &.{.{ .string = watcher_name }},
+            .body = &.{.{ .string = proto.watcherName() }},
         }, conn_mod.default_call_timeout_ms);
         if (reply.msg_type != .method_return or reply.body.len != 1) return false;
         return switch (reply.body[0]) {
@@ -158,27 +206,66 @@ pub const Tray = struct {
         };
     }
 
-    fn registerWithWatcher(self: *Tray) !void {
+    /// Picks the preferred available watcher (kde, else freedesktop) and
+    /// registers with it, or logs that it is waiting for one.
+    fn selectAndRegister(self: *Tray) void {
+        const preferred: ?Protocol = blk: {
+            if (self.watcherPresent(.kde) catch false) break :blk .kde;
+            if (self.watcherPresent(.freedesktop) catch false) break :blk .freedesktop;
+            break :blk null;
+        };
+        const proto = preferred orelse {
+            std.log.info("no StatusNotifierWatcher on the bus yet; waiting", .{});
+            return;
+        };
+        if (self.registered and self.protocol == proto) return;
+        self.registerWith(proto) catch |err| {
+            std.log.warn("{s} registration failed: {t}", .{ proto.watcherName(), err });
+        };
+    }
+
+    fn registerWith(self: *Tray, proto: Protocol) !void {
+        // Release a service name owned for the other protocol so the old
+        // watcher unregisters us (avoids duplicate icons when both exist).
+        if (self.service_name) |old| {
+            if (!std.mem.startsWith(u8, old, proto.servicePrefix())) {
+                self.conn.releaseName(old) catch |err| {
+                    std.log.debug("ReleaseName {s}: {t}", .{ old, err });
+                };
+                self.gpa.free(old);
+                self.service_name = null;
+            }
+        }
+        if (self.service_name == null) {
+            const name = try self.gpa.print("{s}-{d}-1", .{ proto.servicePrefix(), std.os.linux.getpid() });
+            self.service_name = name;
+            const reply = try self.conn.requestName(name, .{ .do_not_queue = true });
+            if (reply != .primary_owner and reply != .already_owner) {
+                std.log.warn("could not own {s}: reply {d}", .{ name, @backingInt(reply) });
+            }
+        }
         const service_name = self.service_name orelse return error.NotStarted;
+
         var arena_state = std.heap.ArenaAllocator.init(self.gpa);
         defer arena_state.deinit();
         const reply = try self.conn.call(arena_state.allocator(), .{
             .msg_type = .method_call,
             .path = watcher_path,
-            .interface = watcher_interface,
+            .interface = proto.watcherInterface(),
             .member = "RegisterStatusNotifierItem",
-            .destination = watcher_name,
+            .destination = proto.watcherName(),
             .body = &.{.{ .string = service_name }},
         }, conn_mod.default_call_timeout_ms);
         if (reply.msg_type != .method_return) {
             std.log.warn("{s}.RegisterStatusNotifierItem failed: {s}", .{
-                watcher_interface,
+                proto.watcherName(),
                 reply.error_name orelse "error",
             });
             return error.WatcherRejected;
         }
+        self.protocol = proto;
         self.registered = true;
-        std.log.info("registered {s} with {s}", .{ service_name, watcher_name });
+        std.log.info("registered {s} with {s}", .{ service_name, proto.watcherName() });
     }
 
     // -- method dispatch ----------------------------------------------------
@@ -365,6 +452,12 @@ fn valueString(v: wire.Value) ?[]const u8 {
     };
 }
 
+fn watcherProtocol(name: []const u8) ?Protocol {
+    if (std.mem.eql(u8, name, kde_watcher_name)) return .kde;
+    if (std.mem.eql(u8, name, freedesktop_watcher_name)) return .freedesktop;
+    return null;
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 
@@ -378,4 +471,14 @@ test "simple properties cover the documented keys" {
     try testing.expectEqualStrings(menu_path, menu.object_path);
     try testing.expect(simpleProperty("IconPixmap") == null);
     try testing.expect(simpleProperty("Nope") == null);
+}
+
+test "protocol names and fallback mapping" {
+    try testing.expectEqualStrings("org.kde.StatusNotifierWatcher", Protocol.kde.watcherName());
+    try testing.expectEqualStrings("org.freedesktop.StatusNotifierWatcher", Protocol.freedesktop.watcherName());
+    try testing.expectEqualStrings("org.kde.StatusNotifierItem", Protocol.kde.itemInterface());
+    try testing.expectEqualStrings("org.freedesktop.StatusNotifierItem", Protocol.freedesktop.itemInterface());
+    try testing.expectEqual(Protocol.kde, watcherProtocol("org.kde.StatusNotifierWatcher").?);
+    try testing.expectEqual(Protocol.freedesktop, watcherProtocol("org.freedesktop.StatusNotifierWatcher").?);
+    try testing.expect(watcherProtocol("org.example.StatusNotifierWatcher") == null);
 }

@@ -77,7 +77,12 @@ exclamation bubble for error (rendered at frame 0 for now). `src/tray.zig` owns
 IconPixmap, AttentionIconName, AttentionIconPixmap, OverlayIconName, IconThemePath, ItemIsMenu,
 Menu, WindowId), handles `Activate`/`SecondaryActivate`/`ContextMenu`/`Scroll`, registers with
 `org.kde.StatusNotifierWatcher`, and re-registers on `NameOwnerChanged` when the watcher appears
-again. Verified live: swaybar made the 8 property `Get` calls and subscribed to NewIcon/
+again. Prefers the KDE watcher; when it is absent, falls back to the freedesktop protocol
+(`org.freedesktop.StatusNotifierWatcher`, service name `org.freedesktop.StatusNotifierItem-<pid>-1`,
+`org.freedesktop.StatusNotifierItem` interface for properties and `NewIcon`); watcher ownership
+changes are debounced (200 ms) so a host publishing both watchers (swaybar creates the
+freedesktop one first) is registered only once, and switching protocol releases the old service
+name. Verified live: swaybar made the 8 property `Get` calls and subscribed to NewIcon/
 NewAttentionIcon/NewStatus; a screenshot of the top bar showed the green icon; `Activate`
 launched `xdg-open http://127.0.0.1:8384`; `swaymsg reload` restarted swaybar and the tray
 re-registered automatically.
@@ -160,9 +165,6 @@ matches actual flags.
 
 ## Deferred work / TODO
 
-* **Freedesktop watcher fallback** (`src/tray.zig`): if
-  `org.kde.StatusNotifierWatcher` is not on the bus, register with
-  `org.freedesktop.StatusNotifierWatcher` and answer the
-  `org.freedesktop.StatusNotifierItem` interface instead. swaybar implements both watchers,
-  so the current kde-only registration is sufficient on the reference setup; this is only
-  needed for hosts that implement the freedesktop protocol exclusively.
+(none currently. The freedesktop watcher fallback is implemented in `src/tray.zig`: KDE watcher
+preferred, `org.freedesktop.StatusNotifierWatcher` fallback, 200 ms debounce on watcher ownership
+changes, release of the old service name when switching protocol.)

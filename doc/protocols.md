@@ -50,10 +50,16 @@ sway 1.12 `swaybar/tray/item.c`, Syncthing 2.2.0 on this machine, Zig 0.17.1 std
   D-Bus specification (dbus-daemon, dbus-broker and sd-bus all use it); there is no alternative
   name to detect. A socket that is not a message bus fails Hello, and the connection's SASL
   handshake is bounded by a 5 s timeout so a silent socket cannot hang startup.
-* The tray host protocol namespace varies: this project registers with
-  `org.kde.StatusNotifierWatcher`; swaybar also implements the freedesktop watcher. Falling back
-  to `org.freedesktop.StatusNotifierWatcher` on hosts that only implement the freedesktop
-  protocol is a recorded TODO (see `doc/milestones.md`, Deferred work).
+* The tray host protocol namespace varies. `src/tray.zig` prefers
+  `org.kde.StatusNotifierWatcher` and falls back to `org.freedesktop.StatusNotifierWatcher` when
+  the KDE watcher is absent: the fallback owns `org.freedesktop.StatusNotifierItem-<pid>-1`,
+  registers with the freedesktop watcher, answers `org.freedesktop.StatusNotifierItem`
+  properties/methods (both interface names are accepted on the object) and emits `NewIcon` on
+  the active item interface. Watcher `NameOwnerChanged` signals are debounced by 200 ms so a host
+  that publishes both watchers (swaybar creates the freedesktop one first) is not registered
+  twice; migrating to the other protocol releases the old service name with `ReleaseName` so
+  the old watcher unregisters the item. Verified on a private bus with fake watchers (fallback
+  only, both appearing together, KDE watcher disappearing) and against swaybar.
 
 ## StatusNotifierItem surface we expose
 
