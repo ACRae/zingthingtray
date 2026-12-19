@@ -129,3 +129,12 @@ Deliverables:
 
 Acceptance: `nix build` clean; `systemctl --user start zingthingtray` shows the icon; README
 matches actual flags.
+
+## Deferred work / TODO
+
+* **Freedesktop watcher fallback** (`src/tray.zig`): if
+  `org.kde.StatusNotifierWatcher` is not on the bus, register with
+  `org.freedesktop.StatusNotifierWatcher` and answer the
+  `org.freedesktop.StatusNotifierItem` interface instead. swaybar implements both watchers,
+  so the current kde-only registration is sufficient on the reference setup; this is only
+  needed for hosts that implement the freedesktop protocol exclusively.

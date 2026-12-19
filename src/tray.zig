@@ -18,6 +18,9 @@ pub const item_path = "/StatusNotifierItem";
 pub const item_interface = "org.kde.StatusNotifierItem";
 pub const legacy_item_interface = "org.freedesktop.StatusNotifierItem";
 pub const properties_interface = "org.freedesktop.DBus.Properties";
+// TODO: fall back to org.freedesktop.StatusNotifierWatcher (and the
+// org.freedesktop.StatusNotifierItem interface) on hosts that do not implement
+// the org.kde watcher. swaybar implements both, so the kde watcher is enough here.
 pub const watcher_name = "org.kde.StatusNotifierWatcher";
 pub const watcher_path = "/StatusNotifierWatcher";
 pub const watcher_interface = "org.kde.StatusNotifierWatcher";

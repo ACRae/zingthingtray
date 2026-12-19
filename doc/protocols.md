@@ -51,8 +51,9 @@ sway 1.12 `swaybar/tray/item.c`, Syncthing 2.2.0 on this machine, Zig 0.17.1 std
   name to detect. A socket that is not a message bus fails Hello, and the connection's SASL
   handshake is bounded by a 5 s timeout so a silent socket cannot hang startup.
 * The tray host protocol namespace varies: this project registers with
-  `org.kde.StatusNotifierWatcher`; swaybar also implements the freedesktop watcher, which a
-  fallback could use on hosts that only implement `org.freedesktop.StatusNotifierWatcher`.
+  `org.kde.StatusNotifierWatcher`; swaybar also implements the freedesktop watcher. Falling back
+  to `org.freedesktop.StatusNotifierWatcher` on hosts that only implement the freedesktop
+  protocol is a recorded TODO (see `doc/milestones.md`, Deferred work).
 
 ## StatusNotifierItem surface we expose
 
