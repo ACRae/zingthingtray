@@ -31,6 +31,8 @@ pub const menu_path = "/NO_DBUSMENU";
 pub const item_id = "zingthingtray";
 pub const item_title = "zingthingtray";
 pub const default_gui_url = "http://127.0.0.1:8384";
+/// Time between syncing spinner frames (400 ms ≈ 2.5 fps).
+pub const sync_frame_interval_ms: i64 = 400;
 
 const property_names = [_][]const u8{
     "Category",
@@ -54,6 +56,8 @@ pub const Tray = struct {
     conn: *conn_mod.Connection,
     gui_url: []const u8,
     state: icon.State = .offline,
+    /// Current animation frame for the syncing spinner (0..sync_frame_count-1).
+    frame: u32 = 0,
     registered: bool = false,
     service_name: ?[]u8 = null,
 
@@ -92,7 +96,19 @@ pub const Tray = struct {
     pub fn setState(self: *Tray, state: icon.State) !void {
         if (self.state == state) return;
         self.state = state;
+        self.frame = 0;
         try self.conn.emitSignal(item_path, item_interface, "NewIcon", &.{});
+    }
+
+    /// Advances the syncing spinner and tells the tray host to re-fetch the
+    /// icon. No-op unless the state is syncing; emits NewIcon only when
+    /// registered with the watcher.
+    pub fn advanceFrame(self: *Tray) !void {
+        if (self.state != .syncing) return;
+        self.frame = (self.frame + 1) % icon.sync_frame_count;
+        if (self.registered) {
+            try self.conn.emitSignal(item_path, item_interface, "NewIcon", &.{});
+        }
     }
 
     // -- callbacks ----------------------------------------------------------
@@ -279,16 +295,11 @@ pub const Tray = struct {
     fn buildPixmaps(self: *Tray, arena: Allocator) !wire.Value {
         var items: std.ArrayList(wire.Value) = .empty;
         for (icon.sizes) |size| {
-            const pix = try icon.renderIcon(arena, size, self.state, 0);
-            var bytes: std.ArrayList(wire.Value) = .empty;
-            for (pix.argb) |b| try bytes.append(arena, .{ .byte = b });
+            const pix = try icon.renderIcon(arena, size, self.state, self.frame);
             const fields = try arena.dupe(wire.Value, &.{
                 .{ .int32 = pix.width },
                 .{ .int32 = pix.height },
-                .{ .array = .{
-                    .element_signature = "y",
-                    .items = try bytes.toOwnedSlice(arena),
-                } },
+                .{ .bytes = pix.argb },
             });
             try items.append(arena, .{ .struct_value = .{ .fields = fields } });
         }

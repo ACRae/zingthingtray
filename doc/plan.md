@@ -82,7 +82,9 @@ swaybar  ◀──D-Bus signals/props──  tray.zig (thread A, D-Bus loop)  �
    └─▶ xdg-open <gui url>
 ```
 
-* Thread A polls the D-Bus socket and must respond to `Properties.Get` immediately.
+* Thread A polls the D-Bus socket and must respond to `Properties.Get` immediately. While the
+  state is syncing it wakes every `sync_frame_interval_ms` (400 ms) to advance the spinner and
+  emit `NewIcon`; otherwise it uses a relaxed 250 ms tick to pick up state changes.
 * Thread B blocks on `/rest/events?since=…&timeout=60`; on state change it updates `State` and
   emits `NewIcon` (and `NewStatus` when the SNI status changes). Writes to the D-Bus socket are
   serialized with a mutex.

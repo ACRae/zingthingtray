@@ -68,13 +68,31 @@ fn runTray(init: std.process.Init) !void {
     const poller = try std.Thread.spawn(.{ .stack_size = 1 << 20 }, syncthing.pollerMain, .{ io, gpa, cfg, &shared });
     poller.detach();
 
+    var last_frame = Io.Clock.awake.now(io);
     while (stop_flag.load(.seq_cst) == 0) {
-        _ = conn.poll(250) catch |err| switch (err) {
+        // While syncing, wake up in time for the next spinner frame; otherwise
+        // a relaxed 250 ms tick is enough to notice state changes.
+        var poll_timeout: i32 = 250;
+        if (shared.readIconState() == .syncing) {
+            const elapsed = last_frame.untilNow(io, .awake).toMilliseconds();
+            const remaining = tray.sync_frame_interval_ms - elapsed;
+            poll_timeout = if (remaining <= 1) 1 else @intCast(@min(remaining, 250));
+        }
+        _ = conn.poll(poll_timeout) catch |err| switch (err) {
             error.ConnectionClosed => break,
             else => return err,
         };
         const istate = shared.readIconState();
+        const prev_state = t.state;
         t.setState(istate) catch |err| std.log.warn("failed to update tray icon: {t}", .{err});
+        if (istate != prev_state) last_frame = Io.Clock.awake.now(io);
+        if (istate == .syncing) {
+            const elapsed = last_frame.untilNow(io, .awake).toMilliseconds();
+            if (elapsed >= tray.sync_frame_interval_ms) {
+                last_frame = Io.Clock.awake.now(io);
+                t.advanceFrame() catch |err| std.log.warn("failed to advance tray icon frame: {t}", .{err});
+            }
+        }
     }
     std.log.info("shutting down", .{});
     // The poller thread may be blocked in a long-poll HTTP request (up to

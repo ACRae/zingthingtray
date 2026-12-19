@@ -16,7 +16,7 @@ day-to-day loop.
 | M1 | D-Bus transport | Marshalling round-trip tests pass; a test program connects, authenticates, calls `Hello` and reads its unique name | **done** |
 | M2 | Static tray icon | SNI registers and swaybar shows a green icon; left-click opens the web UI; icon survives `swaymsg reload` | **done** |
 | M3 | Syncthing state | Icon turns gray when Syncthing is stopped and recovers when restarted; blue/red reflect syncing/errors | **done** |
-| M4 | Icon rendering and animation | Crisp icons at several bar heights; animation runs only while syncing | planned |
+| M4 | Icon rendering and animation | Crisp icons at several bar heights; animation runs only while syncing | **done** |
 | M5 | Polish and packaging | Flags/env/logging complete; home-manager service runs under sway; README up to date | planned |
 
 ## M0 — Repository and build pipeline (done)
@@ -134,6 +134,17 @@ Deliverables:
 
 Acceptance: icon is crisp at 1× and 2× outputs; animation starts when a folder starts syncing
 and stops at idle; CPU usage idle (<1 %) and while animating stays negligible.
+
+Status: done. `src/tray.zig` keeps a spinner `frame` (0..11), resets it on state changes and
+advances it only while `state == .syncing`; each advance emits `NewIcon` when registered.
+`src/main.zig` schedules the D-Bus poll tick around `tray.sync_frame_interval_ms` (400 ms,
+≈2.5 fps) while syncing and uses a relaxed 250 ms tick otherwise, so the animation timer lives
+on the D-Bus thread and stops at idle. The wire encoder gained a raw `.bytes` value (`ay`) so
+pixmap data is encoded without one `Value` per pixel. Verified live with the fake REST server in
+syncing state: two screenshots 220 ms apart differ only in the spinner region, `NewIcon` signals
+arrive at ~2.5–3/s (6 in 2 s), and in idle state two screenshots are pixel-identical with zero
+`NewIcon` signals. CPU: 0 ticks over 5 s against real Syncthing idle; ~1.5% of one core in
+Debug while animating. Tests: 36/36.
 
 ## M5 — Polish and packaging
 

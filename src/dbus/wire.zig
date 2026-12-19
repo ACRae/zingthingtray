@@ -84,6 +84,9 @@ pub const Value = union(enum) {
     object_path: []const u8,
     signature: []const u8,
     array: Array,
+    /// Raw bytes encoded as `ay` (array of bytes). Encoding-only convenience
+    /// for large byte arrays such as icon pixmaps; decoding produces `.array`.
+    bytes: []const u8,
     struct_value: Struct,
     variant: *const Value,
     dict_entry: *const DictEntry,
@@ -196,6 +199,7 @@ fn appendSignature(out: *std.ArrayList(u8), gpa: Allocator, v: Value) Allocator.
             try out.append(gpa, 'a');
             try out.appendSlice(gpa, a.element_signature);
         },
+        .bytes => try out.appendSlice(gpa, "ay"),
         .struct_value => |s| {
             try out.append(gpa, '(');
             for (s.fields) |f| try appendSignature(out, gpa, f);
@@ -294,6 +298,11 @@ const Encoder = struct {
                 const data_len = self.buf.items.len - data_start;
                 if (data_len > std.math.maxInt(u32)) return error.InvalidMessage;
                 std.mem.writeInt(u32, self.buf.items[len_pos..][0..4], @intCast(data_len), .little);
+            },
+            .bytes => |b| {
+                if (b.len > std.math.maxInt(u32)) return error.InvalidMessage;
+                try self.writeU32(@intCast(b.len));
+                try self.buf.appendSlice(self.gpa, b);
             },
             .struct_value => |s| {
                 try self.pad(8);
@@ -947,6 +956,36 @@ test "arrays of integers and bytes" {
     try testing.expectEqualStrings("y", msg.body[1].array.element_signature);
 }
 
+test "raw bytes encode as ay and decode as a byte array" {
+    var arena_state = initTestArena();
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const raw = [_]u8{ 0, 1, 2, 255 };
+    const fields = [_]Value{
+        .{ .int32 = 2 },
+        .{ .int32 = 2 },
+        .{ .bytes = &raw },
+    };
+    const pixmap = Value{ .struct_value = .{ .fields = &fields } };
+    try testing.expectEqualStrings("(iiay)", try signatureOf(arena, pixmap));
+
+    const encoded = try encode(arena, .{
+        .msg_type = .method_return,
+        .serial = 14,
+        .reply_serial = 1,
+        .body = &.{pixmap},
+    });
+    const msg = try decode(arena, encoded);
+    const decoded_fields = msg.body[0].struct_value.fields;
+    try testing.expectEqual(@as(i32, 2), decoded_fields[0].int32);
+    const arr = decoded_fields[2].array;
+    try testing.expectEqualStrings("y", arr.element_signature);
+    try testing.expectEqual(@as(usize, 4), arr.items.len);
+    try testing.expectEqual(@as(u8, 0), arr.items[0].byte);
+    try testing.expectEqual(@as(u8, 255), arr.items[3].byte);
+}
+
 test "error message fields" {
     var arena_state = initTestArena();
     defer arena_state.deinit();
@@ -1035,6 +1074,7 @@ test "signature derivation" {
     try testing.expectEqualStrings("o", try signatureOf(arena, .{ .object_path = "/x" }));
     try testing.expectEqualStrings("g", try signatureOf(arena, .{ .signature = "s" }));
     try testing.expectEqualStrings("ai", try signatureOf(arena, .{ .array = .{ .element_signature = "i", .items = &.{} } }));
+    try testing.expectEqualStrings("ay", try signatureOf(arena, .{ .bytes = "\x01\x02" }));
     try testing.expectEqualStrings("(is)", try signatureOf(arena, .{ .struct_value = .{ .fields = &.{ .{ .int32 = 1 }, .{ .string = "x" } } } }));
     try testing.expectEqualStrings("v", try signatureOf(arena, try makeVariant(arena, .{ .string = "x" })));
     try testing.expectEqualStrings("{sv}", try signatureOf(arena, try makeDictEntry(arena, .{ .string = "k" }, try makeVariant(arena, .{ .string = "v" }))));

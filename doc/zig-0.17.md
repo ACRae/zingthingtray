@@ -275,6 +275,9 @@ Formatters: `{s}` strings, `{d}` integers, `{t}` enum/error tag, `{x}` hex, `{f}
   options change.
 * In tests use `std.testing.io` and `std.testing.allocator`; `std.testing.allocator` outside a
   test is a compile error.
+* `std.crypto.Certificate.parse` can panic (index out of bounds) on malformed DER; only feed it
+  a certificate you trust (for us, Syncthing's local `https-cert.pem`), and check the PEM
+  markers/base64 before calling it.
 
 ## build.zig conventions
 
