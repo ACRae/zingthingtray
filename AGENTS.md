@@ -27,7 +27,7 @@ list and the decisions behind them.
 * `doc/plan.md` — goals, environment survey, decisions (D1–D12), architecture, icon states,
   config precedence, risks.
 * `doc/milestones.md` — roadmap M0–M5, deliverables and acceptance checks. **Current state:
-  M0 and M1 done, M2 next.**
+  M0–M2 done, M3 next.**
 * `doc/protocols.md` — swaybar tray behavior, the D-Bus/SNI subset, Syncthing REST endpoints
   and events.
 * `doc/zig-0.17.md` — verified Zig 0.17 patterns, traps, build conventions, references.
@@ -35,13 +35,13 @@ list and the decisions behind them.
 ## Repository layout
 
 ```
-src/main.zig        entry point; `--dbus-test` debug mode (M1); flags/env wiring comes in M5
-src/dbus/           M1: wire.zig (marshal/demarshal), conn.zig (auth, Hello, dispatch, names)
-src/tray.zig        M2: org.kde.StatusNotifierItem properties, methods, signals, re-registration
+src/main.zig        entry point; default mode runs the tray; `--dbus-test` debug mode (M1)
+src/dbus/           wire.zig (marshal/demarshal), conn.zig (auth, Hello, dispatch, names)
+src/tray.zig        StatusNotifierItem properties, methods, signals, watcher registration
 src/config.zig      M3: flags/env + Syncthing config.xml discovery
 src/syncthing.zig   M3: HTTP client, bootstrap, /rest/events long-poll, backoff
 src/state.zig       M3: Api health + []Folder -> icon state
-src/icon.zig        M2/M4: procedural pixmap renderer, state colors, animation frames
+src/icon.zig        procedural pixmap renderer (premultiplied ARGB32), state colors, sizes
 build.zig(+.zon)    build; `zig build test` runs unit tests
 flake.nix           packages.default (zigStdenv + zig.hook, ReleaseSafe), devShell, home-manager module
 tools/zig_probe.zig hermetic Zig 0.17 API probe (`zig test tools/zig_probe.zig`)
@@ -163,6 +163,9 @@ Full details and snippets: `doc/zig-0.17.md`. Highlights:
   `/rest/system/connections`.
 * Folder state priority for the icon: offline (gray) > error (red) > syncing (blue, animated) >
   ok (green). Derive from `Api` health + `[]Folder` so per-folder icons can be added later.
+* Icons are procedural (`src/icon.zig`), MIT-clean and asset-free. Do not copy icons from
+  syncthingtray (GPL-2.0, generated SVG) or the Syncthing logo (MPL-2.0, trademark); see D5 in
+  `doc/plan.md`.
 * Left-click (`Activate`) opens the Syncthing web UI via `xdg-open`; other buttons are no-ops
   in v1.
 
@@ -195,10 +198,10 @@ Full details and snippets: `doc/zig-0.17.md`. Highlights:
 
 ## Current status and next step
 
-M0 (repo, build pipeline, docs, Zig 0.17 probe) and M1 (D-Bus transport: `src/dbus/wire.zig`,
-`src/dbus/conn.zig`, `--dbus-test` debug mode) are done. Next is **M2 — static tray icon**:
-`src/tray.zig` owning `org.kde.StatusNotifierItem-<pid>-1` and registering with
-`org.kde.StatusNotifierWatcher`, properties and `Activate`/`SecondaryActivate`/`ContextMenu`/
-`Scroll`, signals, re-registration on `NameOwnerChanged`, a placeholder pixmap from `src/icon.zig`,
-and left-click opening the Syncthing web UI. See `doc/milestones.md` for deliverables and
-acceptance checks.
+M0 (repo, build pipeline, docs, Zig 0.17 probe), M1 (D-Bus transport: `src/dbus/wire.zig`,
+`src/dbus/conn.zig`, `--dbus-test` debug mode) and M2 (static tray icon: `src/tray.zig`,
+`src/icon.zig`, watcher registration and re-registration) are done. Next is **M3 — Syncthing
+state**: `src/config.zig` (flags/env + config.xml discovery of address, API key, TLS cert),
+`src/syncthing.zig` (HTTP client, bootstrap, `/rest/events` long-poll, backoff, HTTPS with
+Syncthing's cert), `src/state.zig` (Api health + folders -> icon state). See `doc/milestones.md`
+for deliverables and acceptance checks.

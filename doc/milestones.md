@@ -14,7 +14,7 @@ day-to-day loop.
 |---|---|---|---|
 | M0 | Repository and build pipeline | `zig build test`, `zig build run`, `nix build .` succeed; repo on GitHub | **done** |
 | M1 | D-Bus transport | Marshalling round-trip tests pass; a test program connects, authenticates, calls `Hello` and reads its unique name | **done** |
-| M2 | Static tray icon | SNI registers and swaybar shows a green icon; left-click opens the web UI; icon survives `swaymsg reload` | planned |
+| M2 | Static tray icon | SNI registers and swaybar shows a green icon; left-click opens the web UI; icon survives `swaymsg reload` | **done** |
 | M3 | Syncthing state | Icon turns gray when Syncthing is stopped and recovers when restarted; blue/red reflect syncing/errors | planned |
 | M4 | Icon rendering and animation | Crisp icons at several bar heights; animation runs only while syncing | planned |
 | M5 | Polish and packaging | Flags/env/logging complete; home-manager service runs under sway; README up to date | planned |
@@ -67,6 +67,17 @@ Deliverables:
 
 Acceptance: icon visible in swaybar; left-click opens `http://127.0.0.1:8384` in the browser;
 after `swaymsg bar mode toggle`/`swaymsg reload` the icon reappears.
+
+Status: done. `src/icon.zig` renders an anti-aliased premultiplied ARGB32 disc at 16/22/24/32/48/64
+px for the four state colors. `src/tray.zig` owns `org.kde.StatusNotifierItem-<pid>-1`, answers
+`Properties.Get`/`GetAll` for the SNI properties (Category, Id, Title, Status, IconName,
+IconPixmap, AttentionIconName, AttentionIconPixmap, OverlayIconName, IconThemePath, ItemIsMenu,
+Menu, WindowId), handles `Activate`/`SecondaryActivate`/`ContextMenu`/`Scroll`, registers with
+`org.kde.StatusNotifierWatcher`, and re-registers on `NameOwnerChanged` when the watcher appears
+again. Verified live: swaybar made the 8 property `Get` calls and subscribed to NewIcon/
+NewAttentionIcon/NewStatus; a screenshot of the top bar showed the green icon; `Activate`
+launched `xdg-open http://127.0.0.1:8384`; `swaymsg reload` restarted swaybar and the tray
+re-registered automatically.
 
 ## M3 — Syncthing state
 

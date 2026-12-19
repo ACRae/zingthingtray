@@ -7,6 +7,7 @@ const std = @import("std");
 const Io = std.Io;
 const dbus = @import("dbus/conn.zig");
 const wire = @import("dbus/wire.zig");
+const tray = @import("tray.zig");
 
 pub const version = "0.0.1";
 
@@ -17,12 +18,63 @@ pub fn main(init: std.process.Init) !void {
     if (args.len > 1 and std.mem.eql(u8, args[1], "--dbus-test")) {
         return dbusTest(init);
     }
+    return runTray(init);
+}
 
-    var stdout_buffer: [512]u8 = undefined;
-    var file_writer: Io.File.Writer = .initStreaming(.stdout(), init.io, &stdout_buffer);
-    const stdout = &file_writer.interface;
-    try stdout.print("zingthingtray {s}\n", .{version});
-    try stdout.flush();
+fn installSignalHandlers() void {
+    const act: std.posix.Sigaction = .{
+        .handler = .{ .handler = onSignal },
+        .mask = std.posix.sigemptyset(),
+        .flags = 0,
+    };
+    std.posix.sigaction(std.posix.SIG.INT, &act, null);
+    std.posix.sigaction(std.posix.SIG.TERM, &act, null);
+}
+
+fn runTray(init: std.process.Init) !void {
+    const io = init.io;
+    const gpa = init.gpa;
+
+    var ctx: TrayContext = .{};
+    var conn = try dbus.Connection.connect(io, gpa, init.environ_map, .{
+        .ctx = &ctx,
+        .on_method_call = onTrayMethodCall,
+        .on_signal = onTraySignal,
+    });
+    defer conn.deinit();
+
+    var t = tray.Tray.init(io, gpa, &conn, tray.default_gui_url);
+    defer t.deinit();
+    ctx.tray = &t;
+
+    try t.start();
+    installSignalHandlers();
+
+    while (stop_flag.load(.seq_cst) == 0) {
+        _ = conn.poll(500) catch |err| switch (err) {
+            error.ConnectionClosed => break,
+            else => return err,
+        };
+    }
+    std.log.info("shutting down", .{});
+}
+
+const TrayContext = struct {
+    tray: ?*tray.Tray = null,
+};
+
+fn onTrayMethodCall(ctx: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) bool {
+    _ = conn;
+    const c: *TrayContext = @ptrCast(@alignCast(ctx.?));
+    const t = c.tray orelse return false;
+    return t.onMethodCall(msg);
+}
+
+fn onTraySignal(ctx: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) void {
+    _ = conn;
+    const c: *TrayContext = @ptrCast(@alignCast(ctx.?));
+    const t = c.tray orelse return;
+    t.onSignal(msg);
 }
 
 /// Debug mode for M1: connect to the session bus, own a well-known name and
@@ -51,14 +103,7 @@ fn dbusTest(init: std.process.Init) !void {
     try conn.addMatch("type='signal',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.kde.StatusNotifierWatcher'");
     try out.flush();
 
-    const act: std.posix.Sigaction = .{
-        .handler = .{ .handler = onSignal },
-        .mask = std.posix.sigemptyset(),
-        .flags = 0,
-    };
-    std.posix.sigaction(std.posix.SIG.INT, &act, null);
-    std.posix.sigaction(std.posix.SIG.TERM, &act, null);
-
+    installSignalHandlers();
     while (stop_flag.load(.seq_cst) == 0) {
         _ = conn.poll(500) catch |err| switch (err) {
             error.ConnectionClosed => break,
@@ -104,4 +149,6 @@ test "version string is semver" {
 test {
     _ = @import("dbus/wire.zig");
     _ = @import("dbus/conn.zig");
+    _ = @import("icon.zig");
+    _ = @import("tray.zig");
 }
