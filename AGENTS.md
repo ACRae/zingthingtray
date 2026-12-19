@@ -55,19 +55,23 @@ Keep the file layout in the plan; if a decision changes it, update `doc/plan.md`
 Requires Zig 0.17.1 (same as nixpkgs here).
 
 ```sh
-zig build                          # Debug build -> zig-out/bin/zingthingtray (use while developing)
+zig build                          # Debug build -> zig-out/bin/zingthingtray (development loop)
 zig build run                      # build and run
 zig build test --summary all       # unit tests (prints cached/ran; use --summary all to see)
 zig test tools/zig_probe.zig       # verify Zig 0.17 std APIs used by the project
 zig fmt --check src build.zig tools # must pass before committing
-zig build -Doptimize=ReleaseSafe   # release build (slow: LLVM, ~12-15 s even for small changes)
-nix build .                        # build the package via the flake
 ```
 
-Use `zig build` (Debug) for iteration: it uses the self-hosted x86_64 backend and rebuilds in
-~0.3 s. Warm cache hits are ~20 ms. `ReleaseSafe` and any release mode go through LLVM and
-take seconds; an empty `main` in `ReleaseSafe` is ~15 s on this machine. Only use release modes
-when you need a release artifact.
+Use `zig build` (Debug) for everything during development: it uses the self-hosted x86_64 backend
+and rebuilds in ~0.3 s (warm cache hits ~20 ms). Do **not** run `nix build .` or release-mode
+builds as part of the normal loop — `ReleaseSafe` and any release mode go through LLVM and take
+seconds (an empty `main` in `ReleaseSafe` is ~15 s on this machine). `nix build .` is a release
+checkpoint only: run it at the end of M5 / before tagging, or when Nix packaging itself changes
+(`flake.nix`, `build.zig.zon` paths). Local release builds, when occasionally needed, are
+`zig build -Doptimize=ReleaseSafe`.
+
+Nix flakes build from the git tree, so `nix build .` only sees tracked files: `git add` new files
+before running it, or you get `FileNotFound` for imports that exist in the working directory.
 
 Git / GitHub:
 
@@ -186,7 +190,8 @@ Full details and snippets: `doc/zig-0.17.md`. Highlights:
   of untouched code.
 * Definition of done for a change: `zig build`, `zig build test --summary all`, and
   `zig fmt --check` pass; `zig test tools/zig_probe.zig` passes when std APIs were touched;
-  `nix build .` passes when `flake.nix`/`build.zig`/`build.zig.zon` changed; docs updated.
+  docs updated. `nix build .` is not part of day-to-day done — it is checked at release
+  checkpoints (end of M5 / before tagging) and when `flake.nix` changes.
 
 ## Current status and next step
 

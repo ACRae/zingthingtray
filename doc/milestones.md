@@ -6,6 +6,9 @@ Status is updated as milestones complete.
 Working rules: every std API is verified against the installed std source or a probe before it
 is used; `doc/zig-0.17.md` records the verified patterns, `tools/zig_probe.zig` is runnable with
 `zig test tools/zig_probe.zig`; `zig fmt --check` passes on touched files before a commit.
+Development uses the fast Debug path (`zig build`, `zig build test`); `nix build .` and
+release-mode builds are release checkpoints only (end of M5 / before tagging), not part of the
+day-to-day loop.
 
 | Milestone | Deliverable | Acceptance check | Status |
 |---|---|---|---|
