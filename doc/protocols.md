@@ -1,0 +1,99 @@
+# Protocol and API notes
+
+Facts gathered while planning, kept here so they do not have to be rediscovered. Sources:
+sway 1.12 `swaybar/tray/item.c`, Syncthing 2.2.0 on this machine, Zig 0.17.1 std.
+
+## swaybar tray behavior (sway 1.12)
+
+* Implements the `org.kde.StatusNotifierWatcher` host side; items register by passing their bus
+  name (optionally `name/path`) to `RegisterStatusNotifierItem`. Items registered without a path
+  get interface `org.freedesktop.StatusNotifierItem`, path `/StatusNotifierItem`; with a path
+  they get interface `org.kde.StatusNotifierItem`.
+* On registration it calls `org.freedesktop.DBus.Properties.Get` for each of: `Status` (`s`),
+  `IconName` (`s`), `IconPixmap` (pixmap), `AttentionIconName` (`s`), `AttentionIconPixmap`
+  (pixmap), `ItemIsMenu` (`b`), `Menu` (`o`), and for `org.kde.StatusNotifierItem` also
+  `IconThemePath` (`s`). `IconThemePath` may be missing (logged at debug level only).
+* Ignored: `Category`, `Id`, `Title`, `WindowId`, `OverlayIconName`, `OverlayIconPixmap`,
+  `AttentionMovieName`, `ToolTip`. There is no tooltip rendering and no dbusmenu client.
+* Pixmap properties have type `a(iiay)`: array of `(width, height, bytes)`. Only square entries
+  are kept; pixels are ARGB32 in **network byte order** (big-endian u32), converted to host order
+  by swaybar. swaybar chooses the entry whose size is closest to `bar height − 2·tray_padding`
+  and scales with cairo.
+* `IconName` is looked up in icon theme directories (XDG data dirs, `~/.icons`,
+  `/usr/share/icons`, `/usr/share/pixmaps`) plus `IconThemePath`; NixOS has no `/usr/share`.
+* `Status`: `Passive` hides the icon; `NeedsAttention` switches to the attention icon/name.
+* Subscribes to signals `NewIcon`, `NewAttentionIcon`, `NewStatus` on the item; `NewIcon`
+  triggers re-fetching `IconName`, `IconPixmap` (and `IconThemePath`).
+* Click bindings (defaults, overridable by the user's bar config `tray_bindings`): button 1 →
+  `Activate`, 2 → `SecondaryActivate`, 3 → `ContextMenu`, 4/5 → `ScrollUp`/`ScrollDown`,
+  others no-op. If `ItemIsMenu` is true, `Activate` is turned into `ContextMenu`. Methods are
+  called with `ii` (x, y); `Scroll` with `is` (delta, orientation).
+* An item is drawn only once `Status` and a matching icon are available.
+
+## D-Bus subset we implement
+
+* Transport: unix socket from `DBUS_SESSION_BUS_ADDRESS` (`unix:path=…`, possibly
+  `unix:abstract=…` or with `,guid=…`). Authentication: send `\0` then `AUTH EXTERNAL <hex uid>`
+  framing; on `OK <guid>` send `BEGIN`. Messages are little-endian with a 16-byte header:
+  endianness, type, flags, version, body length, serial, header fields array
+  (`a(yv)`: PATH=1, INTERFACE=2, MEMBER=3, ERROR_NAME=4, REPLY_SERIAL=5, DESTINATION=6,
+  SENDER=7, SIGNATURE=8, UNIX_FDS=9), 8-byte alignment for the body.
+* Types used: primitives `y b n q i u x d s o g`, arrays `a`, structs `()`, variant `v`,
+  dict entries `{}`, dictionary `a{sv}` (signature `a{sv}`). Strings are NUL-terminated, arrays of
+  fixed-size elements require 4-byte length alignment; `a(y)` has 1-byte element alignment.
+* Bus operations: `Hello` → unique name; `RequestName`; `AddMatch`; monitor
+  `org.freedesktop.DBus.NameOwnerChanged` (args `sss`) for the watcher; reply errors with
+  `org.freedesktop.DBus.Error.UnknownMethod/UnknownProperty/InvalidArgs`.
+* Items must answer `org.freedesktop.DBus.Peer.Ping`/`GetMachineId` and `Properties.GetAll`
+  reasonably; swaybar only uses `Get`.
+
+## StatusNotifierItem surface we expose
+
+* Bus name `org.kde.StatusNotifierItem-<pid>-<id>`, object path `/StatusNotifierItem`, interface
+  `org.kde.StatusNotifierItem`.
+* Properties: `Category` (`s`, `SystemServices`), `Id`, `Title`, `Status`
+  (`Active`/`Passive`/`NeedsAttention`), `IconName` (`s`, empty), `IconPixmap` (`a(iiay)`),
+  `AttentionIconName` (`s`, empty), `AttentionIconPixmap` (`a(iiay)`), `OverlayIconName`,
+  `OverlayIconPixmap`, `ItemIsMenu` (`b`), `Menu` (`o`, `/NO_DBUSMENU`), `IconThemePath` (`s`),
+  `ToolTip` (`(sa(iiay)sv)`), `WindowId` (`i`, 0).
+* Methods: `Activate(ii)`, `SecondaryActivate(ii)`, `ContextMenu(ii)`, `Scroll(is)`.
+* Signals: `NewIcon`, `NewAttentionIcon`, `NewOverlayIcon`, `NewToolTip`, `NewTitle`,
+  `NewIconThemePath`, `NewStatus(s)`.
+
+## Syncthing REST API (v2.2.0)
+
+All `/rest/…` endpoints require the header `X-API-Key`. GUI at `<gui><address>`, TLS per
+`<gui tls="true|false">`; the HTTPS certificate is `https-cert.pem` in the config directory.
+
+* `GET /rest/noauth/health` → `{}` when up (no key needed).
+* `GET /rest/system/status` → `myID`, `uptime`, `discoveryEnabled`, `connectionServiceStatus`, …
+* `GET /rest/system/connections` → `connections{<deviceID>: {connected, paused, address, type,
+  isLocal, clientVersion, startedAt, inBytesTotal, outBytesTotal}}`.
+* `GET /rest/config/folders` → array of `{id, label, path, type, paused, devices, …}`.
+* `GET /rest/config/devices` → array of `{deviceID, name, …}`.
+* `GET /rest/db/status?folder=<id>` → `{state, stateChanged, errors, pullErrors, watchError,
+  error, invalid, globalBytes, localBytes, needBytes, needItems, needDeletes, globalFiles,
+  localFiles, inSyncFiles, receiveOnlyChangedBytes, …}`. Folder states: `idle`, `starting`,
+  `scanning`, `scan-waiting`, `sync-preparing`, `syncing`, `sync-waiting`, `error`, `paused`,
+  `unshared`, `unknown`.
+* `GET /rest/events?since=<id>&limit=<n>&timeout=<s>&types=<Type,…>` long-polls. Returns events
+  with `id` (per-process), `globalID`, `time`, `type`, `data`. The filter parameter is `types`;
+  `events=` returns an empty body on 2.2.0. Event ids restart with the Syncthing process.
+* Events of interest: `Starting`, `StartupComplete{myID}`, `ConfigSaved{version, folders,
+  devices}`, `StateChanged{folder, from, to}`, `FolderSummary{folder, summary}`,
+  `FolderErrors{folder, errors}`, `FolderCompletion{device, folder, completion, needBytes…}`,
+  `DeviceConnected{device, clientName, clientVersion}`, `DeviceDisconnected{device}`,
+  `LocalIndexUpdated`, `DownloadProgress`.
+
+## Zig 0.17.1 notes
+
+* Entry point: `pub fn main(init: std.process.Init) !void`; `init.io`, `init.gpa`, `init.arena`,
+  `init.minimal.args`.
+* `std.net` removed; use `std.Io.net` (`connectUnixSocket`, …). Files are `std.Io.File`
+  (`Io.File.stdout()`, `Io.File.Writer.init(file, io, &buf)` → `&writer.interface`).
+* `std.http.Client.fetch(.{ .location = .{ .url = … }, .method, .extra_headers, … })`.
+* `std.json.parseFromSlice`/`std.json.Value`/`ObjectMap`/`Array` in `std/json/dynamic.zig`.
+* `std.posix.poll`, `std.posix.getuid`, `std.posix.getenv`.
+* No image decoding in std (`std.Image` does not exist).
+* Build: `b.addExecutable(.{ .name, .root_module = b.createModule(.{ .root_source_file,
+  .target, .optimize }) })`, `b.addTest(.{ .root_module = … })`.

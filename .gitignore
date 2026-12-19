@@ -1,0 +1,6 @@
+.zig-cache/
+zig-out/
+.zig-global-cache/
+result
+result-*
+*.tmp.html

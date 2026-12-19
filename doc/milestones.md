@@ -1,0 +1,94 @@
+# Milestones
+
+Each milestone ends with a visible check on the developer machine (NixOS + sway + Syncthing).
+Status is updated as milestones complete.
+
+| Milestone | Deliverable | Acceptance check | Status |
+|---|---|---|---|
+| M0 | Repository and build pipeline | `zig build test`, `zig build run`, `nix build .` succeed; repo on GitHub | **done** |
+| M1 | D-Bus transport | Marshalling round-trip tests pass; a test program connects, authenticates, calls `Hello` and reads its unique name | planned |
+| M2 | Static tray icon | SNI registers and swaybar shows a green icon; left-click opens the web UI; icon survives `swaymsg reload` | planned |
+| M3 | Syncthing state | Icon turns gray when Syncthing is stopped and recovers when restarted; blue/red reflect syncing/errors | planned |
+| M4 | Icon rendering and animation | Crisp icons at several bar heights; animation runs only while syncing | planned |
+| M5 | Polish and packaging | Flags/env/logging complete; home-manager service runs under sway; README up to date | planned |
+
+## M0 — Repository and build pipeline (done)
+
+* `git init`, GitHub repo `ACrae/zingthingtray` (public, MIT).
+* `zig init` scaffold trimmed to a single executable with a test step.
+* `flake.nix`: `packages.default` via `zigStdenv`, `devShells.default`, `homeManagerModules.default`
+  (systemd user service).
+* `doc/` with plan, milestones and protocol notes.
+
+## M1 — D-Bus transport
+
+Deliverables:
+
+* `src/dbus/wire.zig`: message type/flags, header fields, alignment rules, marshal/demarshal for
+  `y b n q i u x d s o g a ( ) v e {}` as used by SNI (`a{sv}`, `a(iiay)`, `(sa(iiay)sv)`, `v`).
+* `src/dbus/conn.zig`: parse `unix:path=…` from `DBUS_SESSION_BUS_ADDRESS`, connect, SASL
+  `EXTERNAL` with uid, `Hello`, send/receive with framing (poll for readability, read whole
+  message), dispatch incoming method calls (`org.freedesktop.DBus.Ping`, `Properties.Get`/
+  `GetAll`, `org.freedesktop.DBus.Peer.*`), read `NameOwnerChanged`.
+
+Acceptance: `zig build test` passes wire round-trip tests; a debug invocation prints the
+assigned unique name (e.g. `:1.123`); `busctl --user list | grep zingthingtray` shows the name.
+
+## M2 — Static tray icon
+
+Deliverables:
+
+* `src/tray.zig`: own `org.kde.StatusNotifierItem-<pid>-1`, object path `/StatusNotifierItem`,
+  register via `org.kde.StatusNotifierWatcher.RegisterStatusNotifierItem`; properties for v1
+  (`Category=SystemServices`, `Id`, `Title`, `Status`, `IconName=""`, `IconPixmap`,
+  `AttentionIconPixmap`, `ItemIsMenu=false`, `Menu="/NO_DBUSMENU"`); methods `Activate`,
+  `SecondaryActivate`, `ContextMenu`, `Scroll`; signals `NewIcon`, `NewStatus`, `NewTitle`.
+* Re-registration on `NameOwnerChanged` of the watcher.
+* `src/icon.zig` placeholder: a solid circle pixmap in one color, several sizes.
+* Click handling: `Activate` → `xdg-open <gui url>`.
+
+Acceptance: icon visible in swaybar; left-click opens `http://127.0.0.1:8384` in the browser;
+after `swaymsg bar mode toggle`/`swaymsg reload` the icon reappears.
+
+## M3 — Syncthing state
+
+Deliverables:
+
+* `src/config.zig`: flags/env/discovery of address, API key, tls and cert.
+* `src/syncthing.zig`: HTTP client with `X-API-Key`, `GET /rest/noauth/health` (reachability),
+  bootstrap: `/rest/config/folders` (id, label, path, paused, type), `/rest/db/status?folder=`
+  (state, needBytes, errors, pullErrors, watchError), `/rest/system/connections` (connected
+  devices); then `GET /rest/events?since=<id>&timeout=<t>&types=…` long-poll handling
+  `StateChanged`, `FolderSummary`, `FolderErrors`, `ConfigSaved`, `StartupComplete`,
+  `DeviceConnected`, `DeviceDisconnected`. Backoff on failure.
+* `src/state.zig`: `Api` health + `[]Folder` → aggregated icon state per the priority in
+  `plan.md`; `State` is the single shared structure both threads use.
+* HTTPS: add `https-cert.pem` to the CA bundle when the GUI uses TLS.
+
+Acceptance: `systemctl --user stop syncthing` (or kill) turns the icon gray within the timeout;
+restarting turns it back; adding a file in a shared folder turns it blue during sync and back
+afterwards; a folder with a scan/pull error turns it red.
+
+## M4 — Icon rendering and animation
+
+Deliverables:
+
+* `src/icon.zig`: anti-aliased renderer (ring + sync arrows glyph), sizes 16/22/24/32/48/64,
+  state colors, optional small error cross overlay.
+* Animation: frame index advanced by a timer on the D-Bus thread only while state is syncing;
+  each frame emits `NewIcon`; rate ~2–3 fps.
+
+Acceptance: icon is crisp at 1× and 2× outputs; animation starts when a folder starts syncing
+and stops at idle; CPU usage idle (<1 %) and while animating stays negligible.
+
+## M5 — Polish and packaging
+
+Deliverables:
+
+* Flags/env/logging as specified in `plan.md`; `--help`, `--version`.
+* Graceful shutdown on SIGTERM/SIGINT (used by the systemd user service).
+* home-manager module verified; README documents NixOS, home-manager and plain systemd usage.
+* GitHub Actions workflow: `zig build test` and `nix build` (optional).
+
+Acceptance: `nix build` clean; `systemctl --user start zingthingtray` shows the icon; README
+matches actual flags.
