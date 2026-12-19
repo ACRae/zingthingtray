@@ -9,6 +9,9 @@ const wire = @import("wire.zig");
 
 pub const max_message_bytes: usize = 64 * 1024 * 1024;
 pub const default_call_timeout_ms: i32 = 5000;
+/// Upper bound for the SASL handshake (a socket that accepts but never speaks
+/// must not hang startup).
+pub const auth_timeout_ms: i32 = 5000;
 
 pub const RequestNameFlags = struct {
     allow_replacement: bool = false,
@@ -259,10 +262,16 @@ pub const Connection = struct {
     }
 
     /// Reads one CRLF-terminated line, returning it without the CR/LF.
+    /// Gives up with `error.AuthTimeout` after `auth_timeout_ms`.
     fn readLine(self: *Connection, out: []u8) ![]const u8 {
+        const start = Io.Clock.awake.now(self.io);
         var len: usize = 0;
         var byte: [1]u8 = undefined;
         while (true) {
+            const elapsed = start.untilNow(self.io, .awake).toMilliseconds();
+            const remaining = @as(i64, auth_timeout_ms) - elapsed;
+            if (remaining <= 0) return error.AuthTimeout;
+            if (!try self.pollReadable(@intCast(@min(remaining, std.math.maxInt(i32))))) return error.AuthTimeout;
             const n = try self.readRaw(&byte);
             if (n == 0) return error.ConnectionClosed;
             if (byte[0] == '\n') break;

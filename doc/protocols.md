@@ -46,6 +46,13 @@ sway 1.12 `swaybar/tray/item.c`, Syncthing 2.2.0 on this machine, Zig 0.17.1 std
   `org.freedesktop.DBus.Error.UnknownMethod/UnknownProperty/InvalidArgs`.
 * Items must answer `org.freedesktop.DBus.Peer.Ping`/`GetMachineId` and `Properties.GetAll`
   reasonably; swaybar only uses `Get`.
+* `org.freedesktop.DBus` at `/org/freedesktop/DBus` is the reserved bus-driver name fixed by the
+  D-Bus specification (dbus-daemon, dbus-broker and sd-bus all use it); there is no alternative
+  name to detect. A socket that is not a message bus fails Hello, and the connection's SASL
+  handshake is bounded by a 5 s timeout so a silent socket cannot hang startup.
+* The tray host protocol namespace varies: this project registers with
+  `org.kde.StatusNotifierWatcher`; swaybar also implements the freedesktop watcher, which a
+  fallback could use on hosts that only implement `org.freedesktop.StatusNotifierWatcher`.
 
 ## StatusNotifierItem surface we expose
 
