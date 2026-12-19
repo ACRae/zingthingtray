@@ -15,5 +15,6 @@
         "flake.nix",
         "doc",
         "tools",
+        "AGENTS.md",
     },
 }

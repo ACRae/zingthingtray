@@ -1,5 +1,7 @@
 # zingthingtray documentation
 
+Start with [../AGENTS.md](../AGENTS.md) for the working rules, commands and caveats.
+
 * [plan.md](plan.md) — goals, environment survey, architecture and the decisions behind them.
 * [milestones.md](milestones.md) — the roadmap, deliverables and acceptance checks per milestone.
 * [protocols.md](protocols.md) — technical notes: swaybar's tray behavior, the D-Bus/SNI subset we
