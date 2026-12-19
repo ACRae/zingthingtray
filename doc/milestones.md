@@ -17,7 +17,7 @@ day-to-day loop.
 | M2 | Static tray icon | SNI registers and swaybar shows a green icon; left-click opens the web UI; icon survives `swaymsg reload` | **done** |
 | M3 | Syncthing state | Icon turns gray when Syncthing is stopped and recovers when restarted; blue/red reflect syncing/errors | **done** |
 | M4 | Icon rendering and animation | Crisp icons at several bar heights; animation runs only while syncing | **done** |
-| M5 | Polish and packaging | Flags/env/logging complete; home-manager service runs under sway; README up to date | planned |
+| M5 | Polish and packaging | Flags/env/logging complete; home-manager service runs under sway; README up to date | **done** |
 
 ## M0 — Repository and build pipeline (done)
 
@@ -162,6 +162,21 @@ Deliverables:
 
 Acceptance: `nix build` clean; `systemctl --user start zingthingtray` shows the icon; README
 matches actual flags.
+
+Status: done. `--help`/`-h` and `--version` print usage/version and exit 0; configuration errors
+print a single `error: configuration error: ... (try --help)` line and exit 2. `--log-level` /
+`ZINGTHINGTRAY_LOG` (err, warn, info, debug; default warn) sets a runtime filter through
+`std_options.logFn` and an atomic level variable. SIGINT/SIGTERM handlers are installed before
+configuration/connection and the tray logs "shutting down" and exits 0. The home-manager module
+evaluates with `lib.evalModules` to the expected `systemd.user.services.zingthingtray` unit
+(`ExecStart` includes `extraArgs`, `Restart=on-failure`, `WantedBy=graphical-session.target`);
+fixed `pkgs.system` to `pkgs.stdenv.hostPlatform.system`. The release checkpoint `nix build .`
+succeeded and the packaged binary ran as a transient systemd user service (`systemd-run --user`):
+active, registered with `org.kde.StatusNotifierWatcher`, info logs in the journal, green icon in
+the swaybar, and `systemctl --user stop` reported `Result=success` / status 0 with no process
+left. README rewritten for the real flags, environment variables, Nix/home-manager/plain
+systemd usage and build instructions. GitHub Actions CI was optional and not added (it was not
+part of the chosen scope).
 
 ## Deferred work / TODO
 

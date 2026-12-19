@@ -21,12 +21,15 @@ pub const Config = struct {
     config_path: ?[]const u8 = null,
     /// Long-poll timeout for /rest/events, seconds.
     event_timeout_s: u32 = default_timeout_s,
+    /// Minimum severity that is logged.
+    log_level: std.log.Level = .warn,
 };
 
 pub const Error = error{
     UnknownArgument,
     MissingValue,
     InvalidTimeout,
+    InvalidLogLevel,
     MissingApiKey,
 };
 
@@ -35,6 +38,7 @@ const Overrides = struct {
     address: ?[]const u8 = null,
     api_key: ?[]const u8 = null,
     timeout_s: ?u32 = null,
+    log_level: ?std.log.Level = null,
 };
 
 /// Loads the configuration from flags, environment and Syncthing's config.xml.
@@ -68,6 +72,12 @@ pub fn load(io: Io, arena: Allocator, env: *const std.process.Environ.Map, argv:
             ov.timeout_s = try parseTimeout(argv[i]);
         } else if (std.mem.cutPrefix(u8, arg, "--timeout=")) |v| {
             ov.timeout_s = try parseTimeout(v);
+        } else if (std.mem.eql(u8, arg, "--log-level")) {
+            i += 1;
+            if (i >= argv.len) return error.MissingValue;
+            ov.log_level = try parseLogLevel(argv[i]);
+        } else if (std.mem.cutPrefix(u8, arg, "--log-level=")) |v| {
+            ov.log_level = try parseLogLevel(v);
         } else {
             return error.UnknownArgument;
         }
@@ -76,6 +86,9 @@ pub fn load(io: Io, arena: Allocator, env: *const std.process.Environ.Map, argv:
     var timeout_s: u32 = default_timeout_s;
     if (env.get("ZINGTHINGTRAY_TIMEOUT")) |s| timeout_s = try parseTimeout(s);
     if (ov.timeout_s) |t| timeout_s = t;
+
+    const log_level = ov.log_level orelse
+        (if (env.get("ZINGTHINGTRAY_LOG")) |s| try parseLogLevel(s) else std.log.Level.warn);
 
     const config_override = ov.config_path orelse env.get("ZINGTHINGTRAY_CONFIG");
 
@@ -129,13 +142,23 @@ pub fn load(io: Io, arena: Allocator, env: *const std.process.Environ.Map, argv:
         .cert_path = cert_path,
         .config_path = config_path,
         .event_timeout_s = timeout_s,
+        .log_level = log_level,
     };
 }
 
 fn parseTimeout(s: []const u8) !u32 {
     const t = std.fmt.parseInt(u32, std.mem.trim(u8, s, " \t"), 10) catch return error.InvalidTimeout;
-    if (t > 3600) return error.InvalidTimeout;
+    if (t == 0 or t > 3600) return error.InvalidTimeout;
     return t;
+}
+
+fn parseLogLevel(s: []const u8) !std.log.Level {
+    const v = std.mem.trim(u8, s, " \t");
+    if (std.mem.eql(u8, v, "err") or std.mem.eql(u8, v, "error")) return .err;
+    if (std.mem.eql(u8, v, "warn") or std.mem.eql(u8, v, "warning")) return .warn;
+    if (std.mem.eql(u8, v, "info")) return .info;
+    if (std.mem.eql(u8, v, "debug")) return .debug;
+    return error.InvalidLogLevel;
 }
 
 fn readFile(io: Io, arena: Allocator, path: []const u8) !?[]const u8 {
@@ -319,20 +342,23 @@ test "load uses flags, env and config file with correct precedence" {
     try env_map.put("ZINGTHINGTRAY_ADDRESS", "http://10.0.0.5:9000");
     try env_map.put("ZINGTHINGTRAY_API_KEY", "fromenv");
     try env_map.put("ZINGTHINGTRAY_TIMEOUT", "12");
+    try env_map.put("ZINGTHINGTRAY_LOG", "info");
     {
         const argv = [_][:0]const u8{"zingthingtray"};
         const cfg = try load(io, arena, &env_map, &argv);
         try testing.expectEqualStrings("http://10.0.0.5:9000", cfg.base_url);
         try testing.expectEqualStrings("fromenv", cfg.api_key);
         try testing.expectEqual(@as(u32, 12), cfg.event_timeout_s);
+        try testing.expectEqual(std.log.Level.info, cfg.log_level);
         try testing.expect(cfg.cert_path == null); // http
     }
     {
-        const argv = [_][:0]const u8{ "zingthingtray", "--address=http://127.0.0.1:7777", "--api-key", "fromflag", "--timeout=5" };
+        const argv = [_][:0]const u8{ "zingthingtray", "--address=http://127.0.0.1:7777", "--api-key", "fromflag", "--timeout=5", "--log-level", "debug" };
         const cfg = try load(io, arena, &env_map, &argv);
         try testing.expectEqualStrings("http://127.0.0.1:7777", cfg.base_url);
         try testing.expectEqualStrings("fromflag", cfg.api_key);
         try testing.expectEqual(@as(u32, 5), cfg.event_timeout_s);
+        try testing.expectEqual(std.log.Level.debug, cfg.log_level);
     }
 }
 
@@ -356,4 +382,17 @@ test "load rejects bad arguments and timeouts" {
 
     const argv_big = [_][:0]const u8{ "zingthingtray", "--timeout", "99999" };
     try testing.expectError(error.InvalidTimeout, load(io, arena, &env_map, &argv_big));
+
+    const argv_log = [_][:0]const u8{ "zingthingtray", "--log-level", "verbose" };
+    try testing.expectError(error.InvalidLogLevel, load(io, arena, &env_map, &argv_log));
+
+    const argv_log_missing = [_][:0]const u8{ "zingthingtray", "--log-level" };
+    try testing.expectError(error.MissingValue, load(io, arena, &env_map, &argv_log_missing));
+
+    // Default log level is warn.
+    {
+        const argv = [_][:0]const u8{"zingthingtray"};
+        const cfg = try load(io, arena, &env_map, &argv);
+        try testing.expectEqual(std.log.Level.warn, cfg.log_level);
+    }
 }

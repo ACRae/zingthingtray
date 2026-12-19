@@ -14,9 +14,54 @@ const syncthing = @import("syncthing.zig");
 
 pub const version = "0.0.1";
 
+const usage_text =
+    \\Usage: zingthingtray [options]
+    \\
+    \\Minimal Syncthing status icon for the system tray (StatusNotifierItem over D-Bus).
+    \\
+    \\Options:
+    \\  --config PATH       Syncthing config.xml (default: discovered from $SYNCTHING_HOME,
+    \\                      ~/.config/syncthing/config.xml or
+    \\                      ~/.local/state/syncthing/config.xml)
+    \\  --address URL       Syncthing REST base URL (default: from config.xml, else
+    \\                      http://127.0.0.1:8384)
+    \\  --api-key KEY       Syncthing API key (default: from config.xml)
+    \\  --timeout SECONDS   /rest/events long-poll timeout, 1..3600 (default: 60)
+    \\  --log-level LEVEL   err, warn, info or debug (default: warn)
+    \\  -h, --help          show this help and exit
+    \\  --version           show the version and exit
+    \\
+    \\Environment:
+    \\  ZINGTHINGTRAY_CONFIG, ZINGTHINGTRAY_ADDRESS, ZINGTHINGTRAY_API_KEY,
+    \\  ZINGTHINGTRAY_TIMEOUT, ZINGTHINGTRAY_LOG, SYNCTHING_HOME
+    \\
+;
+
+/// Runtime log filter; set from the configuration before starting the tray.
+var log_level_filter: std.atomic.Value(u8) = .init(@backingInt(std.log.Level.warn));
+
+fn logFn(comptime level: std.log.Level, comptime scope: @EnumLiteral(), comptime fmt: []const u8, args: anytype) void {
+    if (@backingInt(level) > log_level_filter.load(.monotonic)) return;
+    std.log.defaultLog(level, scope, fmt, args);
+}
+
+pub const std_options: std.Options = .{ .logFn = logFn };
+
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
+
+    for (args[1..]) |arg| {
+        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
+            try Io.File.stdout().writeStreamingAll(init.io, usage_text);
+            return;
+        }
+        if (std.mem.eql(u8, arg, "--version")) {
+            const line = try arena.print("zingthingtray {s}\n", .{version});
+            try Io.File.stdout().writeStreamingAll(init.io, line);
+            return;
+        }
+    }
 
     if (args.len > 1 and std.mem.eql(u8, args[1], "--dbus-test")) {
         return dbusTest(init);
@@ -40,10 +85,14 @@ fn runTray(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
 
+    installSignalHandlers();
+    stop_flag.store(0, .seq_cst);
+
     const cfg = config.load(io, arena, init.environ_map, args) catch |err| {
-        std.log.err("configuration error: {t}", .{err});
-        return err;
+        std.log.err("configuration error: {t} (try --help)", .{err});
+        std.process.exit(2);
     };
+    log_level_filter.store(@backingInt(cfg.log_level), .monotonic);
 
     var shared = state_mod.Shared.init(io, gpa);
     defer shared.deinit();
@@ -61,7 +110,6 @@ fn runTray(init: std.process.Init) !void {
     ctx.tray = &t;
 
     try t.start();
-    installSignalHandlers();
 
     // Syncthing poller runs on its own thread; the D-Bus loop applies icon
     // state changes on its poll tick (single-threaded D-Bus writes).

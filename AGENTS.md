@@ -27,7 +27,7 @@ list and the decisions behind them.
 * `doc/plan.md` — goals, environment survey, decisions (D1–D12), architecture, icon states,
   config precedence, risks.
 * `doc/milestones.md` — roadmap M0–M5, deliverables and acceptance checks. **Current state:
-  M0–M4 done, M5 next.**
+  v1 complete, M0–M5 done.**
 * `doc/protocols.md` — swaybar tray behavior, the D-Bus/SNI subset, Syncthing REST endpoints
   and events.
 * `doc/zig-0.17.md` — verified Zig 0.17 patterns, traps, build conventions, references.
@@ -208,11 +208,10 @@ Full details and snippets: `doc/zig-0.17.md`. Highlights:
 
 ## Current status and next step
 
-M0 (repo, build pipeline, docs, Zig 0.17 probe), M1 (D-Bus transport), M2 (tray icon and
-Syncthing-style procedural mark), M3 (Syncthing state: config/state/poller) and M4 (animation:
-syncing spinner frame advanced on the D-Bus loop every 400 ms only while syncing) are done.
-Next is **M5 — polish and packaging**: `--help`/`--version`, runtime log level
-(`--log-level`/`ZINGTHINGTRAY_LOG`, currently only the default `std.log` level), graceful signal
-handling review, home-manager module verification, README update, and the release checkpoint
-(`nix build .` + final live check under sway). See `doc/milestones.md` for deliverables and
-acceptance checks.
+v1 is complete: M0 (repo/build/docs/probe), M1 (D-Bus transport), M2 (tray icon + procedural
+Syncthing-style mark + watcher fallback), M3 (Syncthing state via config/state/poller), M4
+(syncing spinner animation) and M5 (help/version, runtime log level, home-manager/systemd
+verification, README, release `nix build`) are all done. See `doc/milestones.md` for the
+per-milestone evidence. Remaining optional work is releasing (tagging a version) and the
+deliberate post-v1 features listed in `doc/plan.md` non-goals. `nix build .` remains a release
+checkpoint, not part of the day-to-day Debug loop.
