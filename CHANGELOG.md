@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1 — 2026-12-19
+
+### Fixed
+
+* Left-click (`Activate`) now works when zingthingtray runs as a systemd user service on NixOS:
+  systemd's service `PATH` does not include `/run/current-system/sw/bin`, so if `xdg-open` is
+  not found on `PATH`, the tray falls back to `/run/current-system/sw/bin/xdg-open`.
+
 ## 0.1.0 — 2026-12-19
 
 First release.

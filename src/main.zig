@@ -12,7 +12,7 @@ const config = @import("config.zig");
 const state_mod = @import("state.zig");
 const syncthing = @import("syncthing.zig");
 
-pub const version = "0.1.0";
+pub const version = "0.1.1";
 
 const usage_text =
     \\Usage: zingthingtray [options]

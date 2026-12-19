@@ -399,20 +399,31 @@ pub const Tray = struct {
     // -- actions ------------------------------------------------------------
 
     fn openGui(self: *Tray) void {
-        const child = std.process.spawn(self.io, .{
-            .argv = &.{ "xdg-open", self.gui_url },
-            .stdin = .ignore,
-            .stdout = .ignore,
-            .stderr = .ignore,
-        }) catch |err| {
-            std.log.warn("failed to launch xdg-open: {t}", .{err});
-            return;
+        // systemd user services on NixOS run with a minimal PATH that does not
+        // include the system profile; fall back to the standard location there.
+        const candidates = [_][]const u8{
+            "xdg-open",
+            "/run/current-system/sw/bin/xdg-open",
         };
-        const t = std.Thread.spawn(.{}, reapChild, .{ self.io, child }) catch |err| {
-            std.log.warn("failed to start child reaper: {t}", .{err});
+        for (candidates) |exe| {
+            const child = std.process.spawn(self.io, .{
+                .argv = &.{ exe, self.gui_url },
+                .stdin = .ignore,
+                .stdout = .ignore,
+                .stderr = .ignore,
+            }) catch |err| {
+                if (err == error.FileNotFound) continue;
+                std.log.warn("failed to launch {s}: {t}", .{ exe, err });
+                return;
+            };
+            const t = std.Thread.spawn(.{}, reapChild, .{ self.io, child }) catch |err| {
+                std.log.warn("failed to start child reaper: {t}", .{err});
+                return;
+            };
+            t.detach();
             return;
-        };
-        t.detach();
+        }
+        std.log.warn("failed to launch xdg-open: not found in PATH or /run/current-system/sw/bin", .{});
     }
 };
 
