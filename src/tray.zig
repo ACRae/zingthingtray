@@ -274,10 +274,9 @@ pub const Tray = struct {
 
     /// Builds the `IconPixmap` value `a(iiay)` for the current state.
     fn buildPixmaps(self: *Tray, arena: Allocator) !wire.Value {
-        const color = icon.colorForState(self.state);
         var items: std.ArrayList(wire.Value) = .empty;
         for (icon.sizes) |size| {
-            const pix = try icon.renderCircle(arena, size, color);
+            const pix = try icon.renderIcon(arena, size, self.state, 0);
             var bytes: std.ArrayList(wire.Value) = .empty;
             for (pix.argb) |b| try bytes.append(arena, .{ .byte = b });
             const fields = try arena.dupe(wire.Value, &.{

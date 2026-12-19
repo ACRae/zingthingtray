@@ -68,8 +68,11 @@ Deliverables:
 Acceptance: icon visible in swaybar; left-click opens `http://127.0.0.1:8384` in the browser;
 after `swaymsg bar mode toggle`/`swaymsg reload` the icon reappears.
 
-Status: done. `src/icon.zig` renders an anti-aliased premultiplied ARGB32 disc at 16/22/24/32/48/64
-px for the four state colors. `src/tray.zig` owns `org.kde.StatusNotifierItem-<pid>-1`, answers
+Status: done. `src/icon.zig` renders an anti-aliased premultiplied ARGB32 Syncthing-style mark
+(48% radius disc, inner ring, four nodes, three spokes, subtle vertical gradient) at
+16/22/24/32/48/64 px for the four state colors, with a spinner bubble for syncing and an
+exclamation bubble for error (rendered at frame 0 for now). `src/tray.zig` owns
+`org.kde.StatusNotifierItem-<pid>-1`, answers
 `Properties.Get`/`GetAll` for the SNI properties (Category, Id, Title, Status, IconName,
 IconPixmap, AttentionIconName, AttentionIconPixmap, OverlayIconName, IconThemePath, ItemIsMenu,
 Menu, WindowId), handles `Activate`/`SecondaryActivate`/`ContextMenu`/`Scroll`, registers with
@@ -106,10 +109,11 @@ afterwards; a folder with a scan/pull error turns it red.
 
 Deliverables:
 
-* `src/icon.zig`: anti-aliased renderer (ring + sync arrows glyph), sizes 16/22/24/32/48/64,
-  state colors, optional small error cross overlay.
+* `src/icon.zig`: anti-aliased renderer (ring, nodes, spokes glyph with state emblems),
+  sizes 16/22/24/32/48/64, state colors. (Drawn in M2; previewed at 48 px and in the bar.)
 * Animation: frame index advanced by a timer on the D-Bus thread only while state is syncing;
-  each frame emits `NewIcon`; rate ~2–3 fps.
+  each frame re-renders the syncing spinner (`frame` parameter of `icon.renderIcon`) and emits
+  `NewIcon`; rate ~2–3 fps.
 
 Acceptance: icon is crisp at 1× and 2× outputs; animation starts when a folder starts syncing
 and stops at idle; CPU usage idle (<1 %) and while animating stays negligible.
