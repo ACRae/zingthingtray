@@ -14,5 +14,6 @@
         "README.md",
         "flake.nix",
         "doc",
+        "tools",
     },
 }

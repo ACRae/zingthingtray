@@ -3,6 +3,10 @@
 Each milestone ends with a visible check on the developer machine (NixOS + sway + Syncthing).
 Status is updated as milestones complete.
 
+Working rules: every std API is verified against the installed std source or a probe before it
+is used; `doc/zig-0.17.md` records the verified patterns, `tools/zig_probe.zig` is runnable with
+`zig test tools/zig_probe.zig`; `zig fmt --check` passes on touched files before a commit.
+
 | Milestone | Deliverable | Acceptance check | Status |
 |---|---|---|---|
 | M0 | Repository and build pipeline | `zig build test`, `zig build run`, `nix build .` succeed; repo on GitHub | **done** |
@@ -19,6 +23,8 @@ Status is updated as milestones complete.
 * `flake.nix`: `packages.default` via `zigStdenv`, `devShells.default`, `homeManagerModules.default`
   (systemd user service).
 * `doc/` with plan, milestones and protocol notes.
+* `doc/zig-0.17.md` and `tools/zig_probe.zig`: verified Zig 0.17 API patterns, traps and a
+  hermetic probe (all 8 probe tests pass on 0.17.1).
 
 ## M1 — D-Bus transport
 
@@ -33,6 +39,7 @@ Deliverables:
 
 Acceptance: `zig build test` passes wire round-trip tests; a debug invocation prints the
 assigned unique name (e.g. `:1.123`); `busctl --user list | grep zingthingtray` shows the name.
+Socket/poll/signal patterns come from `doc/zig-0.17.md` and `tools/zig_probe.zig`.
 
 ## M2 — Static tray icon
 
@@ -63,7 +70,11 @@ Deliverables:
   `DeviceConnected`, `DeviceDisconnected`. Backoff on failure.
 * `src/state.zig`: `Api` health + `[]Folder` → aggregated icon state per the priority in
   `plan.md`; `State` is the single shared structure both threads use.
-* HTTPS: add `https-cert.pem` to the CA bundle when the GUI uses TLS.
+* HTTPS: add `https-cert.pem` to the CA bundle when the GUI uses TLS. Probe-verified recipe:
+  set `client.now` before adding the cert (otherwise the first TLS request replaces the CA
+  bundle with a system rescan), verify the hostname against the certificate's SAN (use
+  `connectTcpOptions(.{ .proxied_host = cert_hostname })` when the GUI address is `127.0.0.1`
+  but the cert is issued for the machine hostname). Details in `doc/zig-0.17.md`.
 
 Acceptance: `systemctl --user stop syncthing` (or kill) turns the icon gray within the timeout;
 restarting turns it back; adding a file in a shared folder turns it blue during sync and back

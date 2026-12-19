@@ -33,6 +33,8 @@ Requires Zig 0.17.1.
 ```sh
 zig build -Doptimize=ReleaseSafe
 zig-out/bin/zingthingtray
+zig build test                     # unit tests
+zig test tools/zig_probe.zig      # Zig 0.17 API probe
 ```
 
 Or with Nix:
@@ -40,6 +42,12 @@ Or with Nix:
 ```sh
 nix build .        # or: nix run .
 ```
+
+## Development
+
+Zig 0.17 moved I/O, allocators, sync primitives and the build system; most online Zig examples
+predate that. Before using a std API, check the installed std source (`zig env`) or a probe.
+[doc/zig-0.17.md](doc/zig-0.17.md) lists the verified patterns and traps for this project.
 
 ## License
 

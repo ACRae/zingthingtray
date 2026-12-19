@@ -87,13 +87,21 @@ All `/rest/…` endpoints require the header `X-API-Key`. GUI at `<gui><address>
 
 ## Zig 0.17.1 notes
 
+See [zig-0.17.md](zig-0.17.md) for the verified API patterns and traps; the short version:
+
 * Entry point: `pub fn main(init: std.process.Init) !void`; `init.io`, `init.gpa`, `init.arena`,
-  `init.minimal.args`.
-* `std.net` removed; use `std.Io.net` (`connectUnixSocket`, …). Files are `std.Io.File`
-  (`Io.File.stdout()`, `Io.File.Writer.init(file, io, &buf)` → `&writer.interface`).
-* `std.http.Client.fetch(.{ .location = .{ .url = … }, .method, .extra_headers, … })`.
-* `std.json.parseFromSlice`/`std.json.Value`/`ObjectMap`/`Array` in `std/json/dynamic.zig`.
-* `std.posix.poll`, `std.posix.getuid`, `std.posix.getenv`.
+  `init.minimal.args`, `init.environ_map`.
+* `std.net` is removed; use `std.Io.net` (`UnixAddress.init(path).connect(io)` → `Stream`,
+  `stream.reader(io, &buf)` / `stream.writer(io, &buf)`, `stream.socket.handle` for `poll`).
+* Files are `std.Io.File` (`Io.File.stdout().writerStreaming(io, &buf).interface`).
+* `std.http.Client{ .allocator, .io }` + `client.fetch(.{ .location = .{ .url = … }, .method,
+  .extra_headers, .response_writer = &allocating.writer })`.
+* `std.json.parseFromSlice` (typed structs or `std.json.Value`) in `std/json/static.zig` and
+  `std/json/dynamic.zig`.
+* `std.posix.poll`, `std.posix.sigaction` exist; `getuid`/`getpid` are in `std.os.linux`;
+  environment comes from `init.environ_map`, not `std.posix.getenv`.
+* Time and sync primitives live on `std.Io` (`Io.Clock`, `io.sleep`, `Io.Mutex`), not `std.time`
+  or `std.Thread`.
 * No image decoding in std (`std.Image` does not exist).
 * Build: `b.addExecutable(.{ .name, .root_module = b.createModule(.{ .root_source_file,
-  .target, .optimize }) })`, `b.addTest(.{ .root_module = … })`.
+  .target, .optimize }) })`, `b.addTest(.{ .root_module = … })`; optimize tags are lowercase.
