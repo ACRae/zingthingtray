@@ -172,7 +172,10 @@ Full details and snippets: `doc/zig-0.17.md`. Highlights:
   syncthingtray (GPL-2.0, generated SVG) or the Syncthing logo (MPL-2.0, trademark); see D5 in
   `doc/plan.md`.
 * Left-click (`Activate`) opens the Syncthing web UI via `xdg-open`; other buttons are no-ops
-  in v1.
+  in v1. External GUI helpers are launched with a desktop `PATH` (see `Tray.launchGui`): under
+  systemd user services the default `PATH` lacks `/run/current-system/sw/bin`, which breaks both
+  locating `xdg-open` and the browser `Exec=` command it launches. Resolve the executable before
+  spawning (failed `std.process.spawn` leaves a zombie).
 
 ## Working conventions
 

@@ -12,7 +12,7 @@ const config = @import("config.zig");
 const state_mod = @import("state.zig");
 const syncthing = @import("syncthing.zig");
 
-pub const version = "0.1.1";
+pub const version = "0.1.2";
 
 const usage_text =
     \\Usage: zingthingtray [options]
@@ -105,7 +105,7 @@ fn runTray(init: std.process.Init) !void {
     });
     defer conn.deinit();
 
-    var t = tray.Tray.init(io, gpa, &conn, cfg.base_url);
+    var t = tray.Tray.init(io, gpa, &conn, cfg.base_url, init.environ_map);
     defer t.deinit();
     ctx.tray = &t;
 

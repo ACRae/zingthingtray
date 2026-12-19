@@ -278,6 +278,15 @@ Formatters: `{s}` strings, `{d}` integers, `{t}` enum/error tag, `{x}` hex, `{f}
 * `std.crypto.Certificate.parse` can panic (index out of bounds) on malformed DER; only feed it
   a certificate you trust (for us, Syncthing's local `https-cert.pem`), and check the PEM
   markers/base64 before calling it.
+* `std.process.spawn` on a missing executable returns `error.FileNotFound` but leaves the
+  forked child as a zombie (it is not reaped). Resolve the executable path before spawning
+  (check it with `std.Io.Dir.cwd().access`) or otherwise avoid spawning candidates that may not
+  exist.
+* A systemd user service on NixOS runs with a minimal `PATH` (coreutils/findutils/grep/sed/
+  systemd) that lacks `/run/current-system/sw/bin` and the user profile. When launching external
+  desktop tools (`xdg-open`, browsers, etc.), pass an `environ_map` with a normal desktop `PATH`
+  (see `Tray.launchGui`); `xdg-open` also resolves the default browser's `Exec=` command through
+  that same `PATH`.
 
 ## build.zig conventions
 

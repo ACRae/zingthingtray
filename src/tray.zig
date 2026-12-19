@@ -87,6 +87,7 @@ pub const Tray = struct {
     io: Io,
     gpa: Allocator,
     conn: *conn_mod.Connection,
+    env: *const std.process.Environ.Map,
     gui_url: []const u8,
     state: icon.State = .offline,
     /// Current animation frame for the syncing spinner (0..sync_frame_count-1).
@@ -99,8 +100,14 @@ pub const Tray = struct {
     watcher_dirty: bool = false,
     watcher_changed_at: ?Io.Timestamp = null,
 
-    pub fn init(io: Io, gpa: Allocator, conn: *conn_mod.Connection, gui_url: []const u8) Tray {
-        return .{ .io = io, .gpa = gpa, .conn = conn, .gui_url = gui_url };
+    pub fn init(
+        io: Io,
+        gpa: Allocator,
+        conn: *conn_mod.Connection,
+        gui_url: []const u8,
+        env: *const std.process.Environ.Map,
+    ) Tray {
+        return .{ .io = io, .gpa = gpa, .conn = conn, .gui_url = gui_url, .env = env };
     }
 
     pub fn deinit(self: *Tray) void {
@@ -399,33 +406,83 @@ pub const Tray = struct {
     // -- actions ------------------------------------------------------------
 
     fn openGui(self: *Tray) void {
-        // systemd user services on NixOS run with a minimal PATH that does not
-        // include the system profile; fall back to the standard location there.
-        const candidates = [_][]const u8{
-            "xdg-open",
-            "/run/current-system/sw/bin/xdg-open",
+        var arena_state = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena_state.deinit();
+        self.launchGui(arena_state.allocator()) catch |err| {
+            std.log.warn("failed to launch xdg-open: {t}", .{err});
         };
-        for (candidates) |exe| {
-            const child = std.process.spawn(self.io, .{
-                .argv = &.{ exe, self.gui_url },
-                .stdin = .ignore,
-                .stdout = .ignore,
-                .stderr = .ignore,
-            }) catch |err| {
-                if (err == error.FileNotFound) continue;
-                std.log.warn("failed to launch {s}: {t}", .{ exe, err });
-                return;
-            };
-            const t = std.Thread.spawn(.{}, reapChild, .{ self.io, child }) catch |err| {
-                std.log.warn("failed to start child reaper: {t}", .{err});
-                return;
-            };
-            t.detach();
+    }
+
+    fn launchGui(self: *Tray, arena: Allocator) !void {
+        // systemd user services run with a minimal PATH (no system/user
+        // profile), but xdg-open and the browser command from the desktop
+        // entry both rely on finding executables through PATH. Give the child
+        // the normal desktop PATH and resolve xdg-open before spawning (a
+        // failed spawn of a missing executable would leave a zombie child).
+        const search_path = try desktopPath(arena, self.env);
+        const exe = try resolveOnPath(self.io, arena, search_path, "xdg-open") orelse {
+            std.log.warn("failed to launch xdg-open: not found in PATH", .{});
             return;
-        }
-        std.log.warn("failed to launch xdg-open: not found in PATH or /run/current-system/sw/bin", .{});
+        };
+        var child_env = try self.env.clone(self.gpa);
+        defer child_env.deinit();
+        try child_env.put("PATH", search_path);
+        const child = try std.process.spawn(self.io, .{
+            .argv = &.{ exe, self.gui_url },
+            .stdin = .ignore,
+            .stdout = .ignore,
+            .stderr = .ignore,
+            .environ_map = &child_env,
+        });
+        const t = std.Thread.spawn(.{}, reapChild, .{ self.io, child }) catch |err| {
+            std.log.warn("failed to start child reaper: {t}", .{err});
+            return;
+        };
+        t.detach();
     }
 };
+
+/// Builds the PATH a desktop session would normally have: wrappers, user and
+/// system Nix profiles, flatpak exports, then the inherited PATH.
+fn desktopPath(arena: Allocator, env: *const std.process.Environ.Map) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try appendPathDir(&out, arena, "/run/wrappers/bin");
+    if (env.get("HOME")) |home| {
+        try appendPathDir(&out, arena, try arena.print("{s}/.local/share/flatpak/exports/bin", .{home}));
+    }
+    try appendPathDir(&out, arena, "/var/lib/flatpak/exports/bin");
+    if (env.get("HOME")) |home| {
+        try appendPathDir(&out, arena, try arena.print("{s}/.nix-profile/bin", .{home}));
+        try appendPathDir(&out, arena, try arena.print("{s}/.local/state/nix/profile/bin", .{home}));
+    }
+    try appendPathDir(&out, arena, "/nix/profile/bin");
+    if (env.get("USER")) |user| {
+        try appendPathDir(&out, arena, try arena.print("/etc/profiles/per-user/{s}/bin", .{user}));
+    }
+    try appendPathDir(&out, arena, "/nix/var/nix/profiles/default/bin");
+    try appendPathDir(&out, arena, "/run/current-system/sw/bin");
+    if (env.get("PATH")) |path| try appendPathDir(&out, arena, path);
+    return out.toOwnedSlice(arena);
+}
+
+fn appendPathDir(out: *std.ArrayList(u8), arena: Allocator, dir: []const u8) !void {
+    if (dir.len == 0) return;
+    if (out.items.len > 0) try out.append(arena, ':');
+    try out.appendSlice(arena, dir);
+}
+
+/// Searches the colon-separated `search_path` for an accessible executable
+/// named `name` and returns its full path (allocated in `arena`).
+fn resolveOnPath(io: Io, arena: Allocator, search_path: []const u8, name: []const u8) !?[]const u8 {
+    var dirs = std.mem.splitScalar(u8, search_path, ':');
+    while (dirs.next()) |dir| {
+        if (dir.len == 0) continue;
+        const candidate = try arena.print("{s}/{s}", .{ dir, name });
+        std.Io.Dir.cwd().access(io, candidate, .{}) catch continue;
+        return candidate;
+    }
+    return null;
+}
 
 fn reapChild(io: Io, child_val: std.process.Child) void {
     var child = child_val;
@@ -492,4 +549,49 @@ test "protocol names and fallback mapping" {
     try testing.expectEqual(Protocol.kde, watcherProtocol("org.kde.StatusNotifierWatcher").?);
     try testing.expectEqual(Protocol.freedesktop, watcherProtocol("org.freedesktop.StatusNotifierWatcher").?);
     try testing.expect(watcherProtocol("org.example.StatusNotifierWatcher") == null);
+}
+
+test "desktopPath puts profile dirs before the inherited PATH" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var env_map: std.process.Environ.Map = .init(testing.allocator);
+    defer env_map.deinit();
+    try env_map.put("USER", "alice");
+    try env_map.put("HOME", "/home/alice");
+    try env_map.put("PATH", "/usr/bin:/bin");
+
+    const path = try desktopPath(arena, &env_map);
+    try testing.expect(std.mem.startsWith(u8, path, "/run/wrappers/bin:"));
+    try testing.expect(std.mem.endsWith(u8, path, ":/usr/bin:/bin"));
+    const profile_idx = std.mem.findPos(u8, path, 0, "/home/alice/.nix-profile/bin").?;
+    const system_idx = std.mem.findPos(u8, path, 0, "/run/current-system/sw/bin").?;
+    try testing.expect(profile_idx < system_idx);
+    try testing.expect(std.mem.findPos(u8, path, 0, "/etc/profiles/per-user/alice/bin") != null);
+
+    // Without optional variables the standard dirs and inherited PATH remain.
+    var empty: std.process.Environ.Map = .init(testing.allocator);
+    defer empty.deinit();
+    const path2 = try desktopPath(arena, &empty);
+    try testing.expect(std.mem.findPos(u8, path2, 0, "/run/current-system/sw/bin") != null);
+}
+
+test "resolveOnPath finds an executable and reports misses" {
+    const io = testing.io;
+    const gpa = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const dir = try arena.print("/tmp/zingthingtray-path-test-{d}", .{std.os.linux.getpid()});
+    try std.Io.Dir.cwd().createDirPath(io, dir);
+    defer std.Io.Dir.cwd().deleteTree(io, dir) catch {};
+    const fake = try arena.print("{s}/xdg-open", .{dir});
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = fake, .data = "#!/bin/sh\n" });
+
+    const search = try arena.print("/nonexistent-dir:{s}:/run/current-system/sw/bin", .{dir});
+    const found = try resolveOnPath(io, arena, search, "xdg-open");
+    try testing.expectEqualStrings(fake, found.?);
+    try testing.expect((try resolveOnPath(io, arena, dir, "does-not-exist")) == null);
 }

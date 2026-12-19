@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.2 — 2026-12-19
+
+### Fixed
+
+* Left-click now opens the default browser when running as a systemd user service.
+  `xdg-open` and the browser command from the default `.desktop` entry (`Exec=firefox …`) both
+  look up executables through `PATH`; the service's minimal `PATH` lacks the NixOS system and
+  user profiles, so `xdg-open` gave up with "no method available". The tray now builds a normal
+  desktop `PATH` (`/run/wrappers/bin`, Nix/flatpak profile dirs, `/run/current-system/sw/bin`,
+  then the inherited `PATH`) and passes it to the `xdg-open` child, and resolves `xdg-open`
+  before spawning instead of trying a missing candidate first (which left a zombie child per
+  click because `std.process.spawn` does not reap a failed exec).
+
 ## 0.1.1 — 2026-12-19
 
 ### Fixed

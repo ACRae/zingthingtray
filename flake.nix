@@ -10,7 +10,7 @@
     in
     {
       # Keep in sync with build.zig.zon (nixpkgs has no ZON parser).
-      version = "0.1.1";
+      version = "0.1.2";
 
       packages = forAllSystems (pkgs: rec {
         zingthingtray = pkgs.zigStdenv.mkDerivation {
