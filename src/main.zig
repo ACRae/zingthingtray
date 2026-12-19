@@ -8,6 +8,9 @@ const Io = std.Io;
 const dbus = @import("dbus/conn.zig");
 const wire = @import("dbus/wire.zig");
 const tray = @import("tray.zig");
+const config = @import("config.zig");
+const state_mod = @import("state.zig");
+const syncthing = @import("syncthing.zig");
 
 pub const version = "0.0.1";
 
@@ -34,6 +37,16 @@ fn installSignalHandlers() void {
 fn runTray(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.gpa;
+    const arena = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(arena);
+
+    const cfg = config.load(io, arena, init.environ_map, args) catch |err| {
+        std.log.err("configuration error: {t}", .{err});
+        return err;
+    };
+
+    var shared = state_mod.Shared.init(io, gpa);
+    defer shared.deinit();
 
     var ctx: TrayContext = .{};
     var conn = try dbus.Connection.connect(io, gpa, init.environ_map, .{
@@ -43,20 +56,31 @@ fn runTray(init: std.process.Init) !void {
     });
     defer conn.deinit();
 
-    var t = tray.Tray.init(io, gpa, &conn, tray.default_gui_url);
+    var t = tray.Tray.init(io, gpa, &conn, cfg.base_url);
     defer t.deinit();
     ctx.tray = &t;
 
     try t.start();
     installSignalHandlers();
 
+    // Syncthing poller runs on its own thread; the D-Bus loop applies icon
+    // state changes on its poll tick (single-threaded D-Bus writes).
+    const poller = try std.Thread.spawn(.{ .stack_size = 1 << 20 }, syncthing.pollerMain, .{ io, gpa, cfg, &shared });
+    poller.detach();
+
     while (stop_flag.load(.seq_cst) == 0) {
-        _ = conn.poll(500) catch |err| switch (err) {
+        _ = conn.poll(250) catch |err| switch (err) {
             error.ConnectionClosed => break,
             else => return err,
         };
+        const istate = shared.readIconState();
+        t.setState(istate) catch |err| std.log.warn("failed to update tray icon: {t}", .{err});
     }
     std.log.info("shutting down", .{});
+    // The poller thread may be blocked in a long-poll HTTP request (up to
+    // event_timeout_s) or in a backoff sleep; the tray has no persistent state
+    // to flush, so exit immediately and let the OS reclaim everything.
+    std.process.exit(0);
 }
 
 const TrayContext = struct {
@@ -151,4 +175,7 @@ test {
     _ = @import("dbus/conn.zig");
     _ = @import("icon.zig");
     _ = @import("tray.zig");
+    _ = @import("config.zig");
+    _ = @import("state.zig");
+    _ = @import("syncthing.zig");
 }

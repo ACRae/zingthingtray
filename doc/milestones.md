@@ -15,7 +15,7 @@ day-to-day loop.
 | M0 | Repository and build pipeline | `zig build test`, `zig build run`, `nix build .` succeed; repo on GitHub | **done** |
 | M1 | D-Bus transport | Marshalling round-trip tests pass; a test program connects, authenticates, calls `Hello` and reads its unique name | **done** |
 | M2 | Static tray icon | SNI registers and swaybar shows a green icon; left-click opens the web UI; icon survives `swaymsg reload` | **done** |
-| M3 | Syncthing state | Icon turns gray when Syncthing is stopped and recovers when restarted; blue/red reflect syncing/errors | planned |
+| M3 | Syncthing state | Icon turns gray when Syncthing is stopped and recovers when restarted; blue/red reflect syncing/errors | **done** |
 | M4 | Icon rendering and animation | Crisp icons at several bar heights; animation runs only while syncing | planned |
 | M5 | Polish and packaging | Flags/env/logging complete; home-manager service runs under sway; README up to date | planned |
 
@@ -104,6 +104,23 @@ Deliverables:
 Acceptance: `systemctl --user stop syncthing` (or kill) turns the icon gray within the timeout;
 restarting turns it back; adding a file in a shared folder turns it blue during sync and back
 afterwards; a folder with a scan/pull error turns it red.
+
+Status: done. `src/config.zig` implements flag/env/discovery precedence for `--config`,
+`--address`, `--api-key`, `--timeout` and `ZINGTHINGTRAY_*`/`SYNCTHING_HOME`/`HOME`, with a
+minimal `<gui>` scan of Syncthing's config.xml (address, apikey, tls attribute; wildcard bind
+addresses mapped to 127.0.0.1; `https-cert.pem` located next to the config). `src/state.zig`
+holds `ApiState`, `FolderSyncState`, `Folder`, `State.iconState()` (offline > error > syncing >
+ok) and the mutex-guarded `Shared` snapshot used by both threads. `src/syncthing.zig` runs on a
+detached poller thread: health check, latest event id, bootstrap of folders/db-status/connections,
+then `/rest/events` long-poll (types filter), refetching and publishing the snapshot on events and
+on config/startup/device events; failures publish offline and retry with 1 s → 30 s backoff.
+HTTPS uses `client.now` + addCertsFromFilePath + `connectTcpOptions(.proxied_host = cert CN)`.
+`src/main.zig` loads config, starts the poller and applies `shared.readIconState()` to the tray on
+its 250 ms poll tick (D-Bus writes stay single-threaded).
+Verified live: real Syncthing gives `syncthing state: ok` and a green icon; stopping it logs
+offline/ConnectionRefused and the icon turns gray; a fake REST server drove ok → syncing → error →
+ok → offline → ok with matching green/blue/red/gray icon pixels and reconnect with backoff.
+Tests: 35/35 (config, state, syncthing parsing, plus earlier suites).
 
 ## M4 — Icon rendering and animation
 

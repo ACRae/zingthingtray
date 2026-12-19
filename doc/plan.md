@@ -92,7 +92,7 @@ swaybar  ◀──D-Bus signals/props──  tray.zig (thread A, D-Bus loop)  �
 | Icon | State | Derived from |
 |---|---|---|
 | green | ok | API reachable, no folder in `error`, no pull/watch errors |
-| blue, animated | syncing | any folder `state` in {`sync-preparing`, `syncing`} |
+| blue, animated | syncing | any folder `state` in {`scanning`, `scan-waiting`, `sync-preparing`, `syncing`, `sync-waiting`} |
 | red | error | API reachable but any folder in `error`, `errors > 0`, `pullErrors > 0`, `watchError` set, or Syncthing starting failed |
 | gray | offline | API unreachable (connection refused, timeout, non-2xx, bad key) |
 
@@ -119,6 +119,13 @@ Precedence: command-line flags > environment variables > discovered values > def
   re-register the item; re-registering also re-sends the current icon.
 * Syncthing restart: events buffer restarts; treat like bootstrap.
 * Malformed messages from the bus are logged and dropped, never fatal.
+
+### Shutdown
+
+The poller thread may be blocked in a long-poll HTTP request (up to `event_timeout_s`, default
+60 s) or in a backoff sleep. On SIGINT/SIGTERM the D-Bus loop exits, logs "shutting down" and
+calls `std.process.exit(0)`; the OS reclaims the thread and its memory. There is no persistent
+state to flush. Unit tests still run under `std.testing.allocator`, so leaks are caught there.
 
 ## Risks and mitigations
 

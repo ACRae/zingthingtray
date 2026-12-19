@@ -87,6 +87,10 @@ All `/rest/…` endpoints require the header `X-API-Key`. GUI at `<gui><address>
 * `GET /rest/events?since=<id>&limit=<n>&timeout=<s>&types=<Type,…>` long-polls. Returns events
   with `id` (per-process), `globalID`, `time`, `type`, `data`. The filter parameter is `types`;
   `events=` returns an empty body on 2.2.0. Event ids restart with the Syncthing process.
+* `since` beyond the newest buffered event id returns `[]` with HTTP 200 (not an error), and ids
+  restart with the Syncthing process; a failed long-poll (Syncthing restart) therefore triggers a
+  full re-bootstrap that re-reads the latest id. Taking the max id from
+  `/rest/events?since=0&timeout=0&types=...` before bootstrapping avoids replaying old events.
 * Events of interest: `Starting`, `StartupComplete{myID}`, `ConfigSaved{version, folders,
   devices}`, `StateChanged{folder, from, to}`, `FolderSummary{folder, summary}`,
   `FolderErrors{folder, errors}`, `FolderCompletion{device, folder, completion, needBytes…}`,

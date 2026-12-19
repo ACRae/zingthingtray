@@ -53,7 +53,7 @@ pub const Tray = struct {
     gpa: Allocator,
     conn: *conn_mod.Connection,
     gui_url: []const u8,
-    state: icon.State = .ok,
+    state: icon.State = .offline,
     registered: bool = false,
     service_name: ?[]u8 = null,
 

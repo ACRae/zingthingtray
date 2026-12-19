@@ -27,7 +27,7 @@ list and the decisions behind them.
 * `doc/plan.md` — goals, environment survey, decisions (D1–D12), architecture, icon states,
   config precedence, risks.
 * `doc/milestones.md` — roadmap M0–M5, deliverables and acceptance checks. **Current state:
-  M0–M2 done, M3 next.**
+  M0–M3 done, M4 next.**
 * `doc/protocols.md` — swaybar tray behavior, the D-Bus/SNI subset, Syncthing REST endpoints
   and events.
 * `doc/zig-0.17.md` — verified Zig 0.17 patterns, traps, build conventions, references.
@@ -38,10 +38,10 @@ list and the decisions behind them.
 src/main.zig        entry point; default mode runs the tray; `--dbus-test` debug mode (M1)
 src/dbus/           wire.zig (marshal/demarshal), conn.zig (auth, Hello, dispatch, names)
 src/tray.zig        StatusNotifierItem properties, methods, signals, watcher registration
-src/config.zig      M3: flags/env + Syncthing config.xml discovery
-src/syncthing.zig   M3: HTTP client, bootstrap, /rest/events long-poll, backoff
-src/state.zig       M3: Api health + []Folder -> icon state
-src/icon.zig        procedural pixmap renderer (premultiplied ARGB32), state colors, sizes
+src/config.zig      flags/env + Syncthing config.xml discovery (address, apikey, tls, cert)
+src/syncthing.zig   HTTP(S) client, bootstrap, /rest/events long-poll, backoff (poller thread)
+src/state.zig       Shared snapshot: Api health + []Folder -> icon state (offline>error>sync>ok)
+src/icon.zig        procedural pixmap renderer (premultiplied ARGB32), state colors, spinner
 build.zig(+.zon)    build; `zig build test` runs unit tests
 flake.nix           packages.default (zigStdenv + zig.hook, ReleaseSafe), devShell, home-manager module
 tools/zig_probe.zig hermetic Zig 0.17 API probe (`zig test tools/zig_probe.zig`)
@@ -183,6 +183,11 @@ Full details and snippets: `doc/zig-0.17.md`. Highlights:
   and drop. Treat `since` overflow, Syncthing restarts, and swaybar reloads as normal
   re-bootstrap/re-register paths. Keep the API key out of logs and command-line defaults where
   possible.
+* Shutdown: the Syncthing poller runs on a detached thread that may be blocked in a 60 s
+  long-poll or a backoff sleep. `runTray` logs "shutting down" and calls `std.process.exit(0)`:
+  the tray has no persistent state to flush, and joining the thread would stall exit (and leak
+  reports from in-flight HTTP buffers in Debug). Do not turn this into a join without making the
+  poller cancellable first.
 * Docs: `doc/` is the source of truth. When a decision or behavior changes, update the relevant
   doc in the same change. Write docs in the present tense (describe how things work now; no
   "now/previously" history). Keep README accurate for the current code.
@@ -198,10 +203,9 @@ Full details and snippets: `doc/zig-0.17.md`. Highlights:
 
 ## Current status and next step
 
-M0 (repo, build pipeline, docs, Zig 0.17 probe), M1 (D-Bus transport: `src/dbus/wire.zig`,
-`src/dbus/conn.zig`, `--dbus-test` debug mode) and M2 (static tray icon: `src/tray.zig`,
-`src/icon.zig`, watcher registration and re-registration) are done. Next is **M3 — Syncthing
-state**: `src/config.zig` (flags/env + config.xml discovery of address, API key, TLS cert),
-`src/syncthing.zig` (HTTP client, bootstrap, `/rest/events` long-poll, backoff, HTTPS with
-Syncthing's cert), `src/state.zig` (Api health + folders -> icon state). See `doc/milestones.md`
-for deliverables and acceptance checks.
+M0 (repo, build pipeline, docs, Zig 0.17 probe), M1 (D-Bus transport), M2 (static tray icon
+and Syncthing-style procedural mark) and M3 (Syncthing state: `config.zig`, `state.zig`,
+`syncthing.zig`, background poller) are done. Next is **M4 — icon animation**: advance the
+syncing spinner frame on a timer in the D-Bus loop only while `state == .syncing` and emit
+`NewIcon` (~2–3 fps); the glyph/emblems themselves are already implemented. See
+`doc/milestones.md` for deliverables and acceptance checks.
