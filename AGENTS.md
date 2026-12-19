@@ -174,11 +174,13 @@ Full details and snippets: `doc/zig-0.17.md`. Highlights:
 * Icons are procedural (`src/icon.zig`), MIT-clean and asset-free. Do not copy icons from
   syncthingtray (GPL-2.0, generated SVG) or the Syncthing logo (MPL-2.0, trademark); see D5 in
   `doc/plan.md`.
-* Left-click (`Activate`) opens the Syncthing web UI via `xdg-open`; other buttons are no-ops
-  in v1. External GUI helpers are launched with a desktop `PATH` (see `Tray.launchGui`): under
-  systemd user services the default `PATH` lacks `/run/current-system/sw/bin`, which breaks both
-  locating `xdg-open` and the browser `Exec=` command it launches. Resolve the executable before
-  spawning (failed `std.process.spawn` leaves a zombie).
+* Left-click (`Activate`) opens the Syncthing web UI through the XDG desktop portal
+  (`org.freedesktop.portal.OpenURI.OpenURI`, called on our own D-Bus connection), falling back to
+  `xdg-open` (resolved from PATH, then `/run/current-system/sw/bin/xdg-open`) when no portal is
+  available. The portal runs with the full desktop session environment and resolves the default
+  browser itself, avoiding the minimal PATH of systemd user services. Other buttons are no-ops
+  in v1. Resolve fallback executables before spawning (failed `std.process.spawn` leaves a
+  zombie).
 
 ## Working conventions
 

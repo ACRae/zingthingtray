@@ -283,10 +283,14 @@ Formatters: `{s}` strings, `{d}` integers, `{t}` enum/error tag, `{x}` hex, `{f}
   (check it with `std.Io.Dir.cwd().access`) or otherwise avoid spawning candidates that may not
   exist.
 * A systemd user service on NixOS runs with a minimal `PATH` (coreutils/findutils/grep/sed/
-  systemd) that lacks `/run/current-system/sw/bin` and the user profile. When launching external
-  desktop tools (`xdg-open`, browsers, etc.), pass an `environ_map` with a normal desktop `PATH`
-  (see `Tray.launchGui`); `xdg-open` also resolves the default browser's `Exec=` command through
-  that same `PATH`.
+  systemd) that lacks `/run/current-system/sw/bin` and the user profile. `xdg-open` and the
+  browser `Exec=` command it runs both depend on `PATH`, so clicks silently fail from such a
+  service. The NixOS-preferred fix for "unexpected env" is the XDG desktop portal: the portal
+  service runs with the full desktop environment and resolves the default browser itself
+  (`org.freedesktop.portal.OpenURI.OpenURI`; NixOS's patched `xdg-open` does this when
+  `NIXOS_XDG_OPEN_USE_PORTAL=1` / `xdg.portal.xdgOpenUsePortal = true`). `Tray.launchGui` calls the
+  portal directly over our D-Bus connection and falls back to `xdg-open`. Alternatively a NixOS
+  unit can declare its runtime tools with `systemd.user.services.<name>.path`.
 
 ## build.zig conventions
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.1 — 2026-12-19
+
+### Changed
+
+* Left-click now opens the Syncthing web UI through the XDG desktop portal
+  (`org.freedesktop.portal.OpenURI.OpenURI`), using the existing D-Bus connection. The portal
+  runs in the full desktop session environment and resolves the default browser itself, which
+  is the NixOS-recommended way for services with an unusual (minimal) `PATH`. `xdg-open`
+  remains as a fallback (resolved from `PATH`, then `/run/current-system/sw/bin/xdg-open`), and
+  the hand-built desktop `PATH` augmentation was removed.
+
 ## 0.2.0 — 2026-12-19
 
 ### Added

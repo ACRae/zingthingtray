@@ -25,6 +25,12 @@ pub const dbus_name = "org.freedesktop.DBus";
 pub const dbus_path = "/org/freedesktop/DBus";
 pub const dbus_interface = "org.freedesktop.DBus";
 pub const menu_path = "/NO_DBUSMENU";
+pub const portal_name = "org.freedesktop.portal.Desktop";
+pub const portal_path = "/org/freedesktop/portal/desktop";
+pub const portal_interface = "org.freedesktop.portal.OpenURI";
+/// The portal answers OpenURI immediately with a request handle; the browser
+/// launch itself is asynchronous and reported through a Request.Response signal.
+pub const portal_call_timeout_ms: i32 = 3000;
 pub const item_id = "zingthingtray";
 pub const item_title = "zingthingtray";
 pub const default_gui_url = "http://127.0.0.1:8384";
@@ -408,31 +414,49 @@ pub const Tray = struct {
     fn openGui(self: *Tray) void {
         var arena_state = std.heap.ArenaAllocator.init(self.gpa);
         defer arena_state.deinit();
-        self.launchGui(arena_state.allocator()) catch |err| {
-            std.log.warn("failed to launch xdg-open: {t}", .{err});
+        const arena = arena_state.allocator();
+
+        // Preferred: ask the XDG desktop portal to open the URI. The portal
+        // runs with the full desktop session environment (including PATH and
+        // XDG_DATA_DIRS), resolves the default browser itself, and is the
+        // standard mechanism for apps with an unusual environment (e.g. a
+        // systemd user service on NixOS with its minimal PATH).
+        if (self.openViaPortal(arena) catch false) return;
+
+        // Fallback for desktops without a portal: xdg-open from PATH, or the
+        // NixOS system profile when the service PATH is minimal.
+        self.launchXdgOpen(arena) catch |err| {
+            std.log.warn("failed to open {s}: {t}", .{ self.gui_url, err });
         };
     }
 
-    fn launchGui(self: *Tray, arena: Allocator) !void {
-        // systemd user services run with a minimal PATH (no system/user
-        // profile), but xdg-open and the browser command from the desktop
-        // entry both rely on finding executables through PATH. Give the child
-        // the normal desktop PATH and resolve xdg-open before spawning (a
-        // failed spawn of a missing executable would leave a zombie child).
-        const search_path = try desktopPath(arena, self.env);
-        const exe = try resolveOnPath(self.io, arena, search_path, "xdg-open") orelse {
-            std.log.warn("failed to launch xdg-open: not found in PATH", .{});
-            return;
-        };
-        var child_env = try self.env.clone(self.gpa);
-        defer child_env.deinit();
-        try child_env.put("PATH", search_path);
+    fn openViaPortal(self: *Tray, arena: Allocator) !bool {
+        const empty_options: wire.Value = .{ .array = .{
+            .element_signature = "{sv}",
+            .items = &.{},
+        } };
+        const reply = self.conn.call(arena, .{
+            .msg_type = .method_call,
+            .path = portal_path,
+            .interface = portal_interface,
+            .member = "OpenURI",
+            .destination = portal_name,
+            .body = &.{
+                .{ .string = "" }, // parent_window
+                .{ .string = self.gui_url },
+                empty_options,
+            },
+        }, portal_call_timeout_ms) catch return false;
+        return reply.msg_type == .method_return;
+    }
+
+    fn launchXdgOpen(self: *Tray, arena: Allocator) !void {
+        const exe = try self.resolveXdgOpen(arena) orelse return error.XdgOpenNotFound;
         const child = try std.process.spawn(self.io, .{
             .argv = &.{ exe, self.gui_url },
             .stdin = .ignore,
             .stdout = .ignore,
             .stderr = .ignore,
-            .environ_map = &child_env,
         });
         const t = std.Thread.spawn(.{}, reapChild, .{ self.io, child }) catch |err| {
             std.log.warn("failed to start child reaper: {t}", .{err});
@@ -440,36 +464,16 @@ pub const Tray = struct {
         };
         t.detach();
     }
+
+    fn resolveXdgOpen(self: *Tray, arena: Allocator) !?[]const u8 {
+        if (self.env.get("PATH")) |path| {
+            if (try resolveOnPath(self.io, arena, path, "xdg-open")) |found| return found;
+        }
+        const fallback = "/run/current-system/sw/bin/xdg-open";
+        std.Io.Dir.cwd().access(self.io, fallback, .{}) catch return null;
+        return fallback;
+    }
 };
-
-/// Builds the PATH a desktop session would normally have: wrappers, user and
-/// system Nix profiles, flatpak exports, then the inherited PATH.
-fn desktopPath(arena: Allocator, env: *const std.process.Environ.Map) ![]const u8 {
-    var out: std.ArrayList(u8) = .empty;
-    try appendPathDir(&out, arena, "/run/wrappers/bin");
-    if (env.get("HOME")) |home| {
-        try appendPathDir(&out, arena, try arena.print("{s}/.local/share/flatpak/exports/bin", .{home}));
-    }
-    try appendPathDir(&out, arena, "/var/lib/flatpak/exports/bin");
-    if (env.get("HOME")) |home| {
-        try appendPathDir(&out, arena, try arena.print("{s}/.nix-profile/bin", .{home}));
-        try appendPathDir(&out, arena, try arena.print("{s}/.local/state/nix/profile/bin", .{home}));
-    }
-    try appendPathDir(&out, arena, "/nix/profile/bin");
-    if (env.get("USER")) |user| {
-        try appendPathDir(&out, arena, try arena.print("/etc/profiles/per-user/{s}/bin", .{user}));
-    }
-    try appendPathDir(&out, arena, "/nix/var/nix/profiles/default/bin");
-    try appendPathDir(&out, arena, "/run/current-system/sw/bin");
-    if (env.get("PATH")) |path| try appendPathDir(&out, arena, path);
-    return out.toOwnedSlice(arena);
-}
-
-fn appendPathDir(out: *std.ArrayList(u8), arena: Allocator, dir: []const u8) !void {
-    if (dir.len == 0) return;
-    if (out.items.len > 0) try out.append(arena, ':');
-    try out.appendSlice(arena, dir);
-}
 
 /// Searches the colon-separated `search_path` for an accessible executable
 /// named `name` and returns its full path (allocated in `arena`).
@@ -549,32 +553,6 @@ test "protocol names and fallback mapping" {
     try testing.expectEqual(Protocol.kde, watcherProtocol("org.kde.StatusNotifierWatcher").?);
     try testing.expectEqual(Protocol.freedesktop, watcherProtocol("org.freedesktop.StatusNotifierWatcher").?);
     try testing.expect(watcherProtocol("org.example.StatusNotifierWatcher") == null);
-}
-
-test "desktopPath puts profile dirs before the inherited PATH" {
-    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-
-    var env_map: std.process.Environ.Map = .init(testing.allocator);
-    defer env_map.deinit();
-    try env_map.put("USER", "alice");
-    try env_map.put("HOME", "/home/alice");
-    try env_map.put("PATH", "/usr/bin:/bin");
-
-    const path = try desktopPath(arena, &env_map);
-    try testing.expect(std.mem.startsWith(u8, path, "/run/wrappers/bin:"));
-    try testing.expect(std.mem.endsWith(u8, path, ":/usr/bin:/bin"));
-    const profile_idx = std.mem.findPos(u8, path, 0, "/home/alice/.nix-profile/bin").?;
-    const system_idx = std.mem.findPos(u8, path, 0, "/run/current-system/sw/bin").?;
-    try testing.expect(profile_idx < system_idx);
-    try testing.expect(std.mem.findPos(u8, path, 0, "/etc/profiles/per-user/alice/bin") != null);
-
-    // Without optional variables the standard dirs and inherited PATH remain.
-    var empty: std.process.Environ.Map = .init(testing.allocator);
-    defer empty.deinit();
-    const path2 = try desktopPath(arena, &empty);
-    try testing.expect(std.mem.findPos(u8, path2, 0, "/run/current-system/sw/bin") != null);
 }
 
 test "resolveOnPath finds an executable and reports misses" {

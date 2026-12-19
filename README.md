@@ -22,7 +22,9 @@ trays support. It is developed and tested on NixOS + sway.
 
   Priority: gray (offline) > red (API error) > blue (syncing) > yellow (folder issues) > green
   (ok). Syncing therefore wins over folder issues while a sync is running.
-* Left-click (`Activate`) opens the Syncthing web UI via `xdg-open`; other buttons are no-ops.
+* Left-click (`Activate`) opens the Syncthing web UI through the XDG desktop portal
+  (`org.freedesktop.portal.OpenURI.OpenURI`), falling back to `xdg-open` when no portal is
+  available; other buttons are no-ops.
 * Push-style updates through Syncthing's `/rest/events` long-poll; no periodic polling.
 * Zero configuration: the REST address, API key and TLS certificate are discovered from
   Syncthing's `config.xml`; flags and environment variables override.
