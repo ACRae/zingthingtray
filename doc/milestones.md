@@ -10,7 +10,7 @@ is used; `doc/zig-0.17.md` records the verified patterns, `tools/zig_probe.zig` 
 | Milestone | Deliverable | Acceptance check | Status |
 |---|---|---|---|
 | M0 | Repository and build pipeline | `zig build test`, `zig build run`, `nix build .` succeed; repo on GitHub | **done** |
-| M1 | D-Bus transport | Marshalling round-trip tests pass; a test program connects, authenticates, calls `Hello` and reads its unique name | planned |
+| M1 | D-Bus transport | Marshalling round-trip tests pass; a test program connects, authenticates, calls `Hello` and reads its unique name | **done** |
 | M2 | Static tray icon | SNI registers and swaybar shows a green icon; left-click opens the web UI; icon survives `swaymsg reload` | planned |
 | M3 | Syncthing state | Icon turns gray when Syncthing is stopped and recovers when restarted; blue/red reflect syncing/errors | planned |
 | M4 | Icon rendering and animation | Crisp icons at several bar heights; animation runs only while syncing | planned |
@@ -40,6 +40,14 @@ Deliverables:
 Acceptance: `zig build test` passes wire round-trip tests; a debug invocation prints the
 assigned unique name (e.g. `:1.123`); `busctl --user list | grep zingthingtray` shows the name.
 Socket/poll/signal patterns come from `doc/zig-0.17.md` and `tools/zig_probe.zig`.
+
+Status: done. `src/dbus/wire.zig` (encoder/decoder for y b n q i u x t d s o g, arrays, structs,
+variants, dict entries; 11 tests) and `src/dbus/conn.zig` (address parsing, EXTERNAL auth, Hello,
+framing, sync call, RequestName, AddMatch, return/error/signal senders, dispatch with automatic
+Peer.Ping and Peer.GetMachineId; 3 tests). `zingthingtray --dbus-test` connects, owns
+`org.zingthingtray.Debug`, prints its unique name and dispatches until SIGINT/SIGTERM; verified
+live with `busctl --user list`, `busctl --user call … Peer Ping`, an unknown-method call and
+SIGTERM (`bye`, exit 0).
 
 ## M2 — Static tray icon
 

@@ -5,10 +5,19 @@
 
 const std = @import("std");
 const Io = std.Io;
+const dbus = @import("dbus/conn.zig");
+const wire = @import("dbus/wire.zig");
 
 pub const version = "0.0.1";
 
 pub fn main(init: std.process.Init) !void {
+    const arena = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(arena);
+
+    if (args.len > 1 and std.mem.eql(u8, args[1], "--dbus-test")) {
+        return dbusTest(init);
+    }
+
     var stdout_buffer: [512]u8 = undefined;
     var file_writer: Io.File.Writer = .initStreaming(.stdout(), init.io, &stdout_buffer);
     const stdout = &file_writer.interface;
@@ -16,9 +25,83 @@ pub fn main(init: std.process.Init) !void {
     try stdout.flush();
 }
 
+/// Debug mode for M1: connect to the session bus, own a well-known name and
+/// dispatch incoming messages until SIGINT/SIGTERM. `busctl --user list`
+/// shows the owned name and `busctl --user call` can reach our Peer methods.
+fn dbusTest(init: std.process.Init) !void {
+    const io = init.io;
+    const gpa = init.gpa;
+
+    var out_buf: [1024]u8 = undefined;
+    var fw = Io.File.stdout().writerStreaming(io, &out_buf);
+    const out = &fw.interface;
+
+    var ctx: DebugCtx = .{ .out = out };
+    var conn = try dbus.Connection.connect(io, gpa, init.environ_map, .{
+        .ctx = &ctx,
+        .on_method_call = onDebugMethodCall,
+        .on_signal = onDebugSignal,
+    });
+    defer conn.deinit();
+
+    try out.print("unique name: {s}\n", .{conn.uniqueName()});
+    const name = "org.zingthingtray.Debug";
+    const reply = try conn.requestName(name, .{ .do_not_queue = true });
+    try out.print("name {s}: reply {d}\n", .{ name, @backingInt(reply) });
+    try conn.addMatch("type='signal',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.kde.StatusNotifierWatcher'");
+    try out.flush();
+
+    const act: std.posix.Sigaction = .{
+        .handler = .{ .handler = onSignal },
+        .mask = std.posix.sigemptyset(),
+        .flags = 0,
+    };
+    std.posix.sigaction(std.posix.SIG.INT, &act, null);
+    std.posix.sigaction(std.posix.SIG.TERM, &act, null);
+
+    while (stop_flag.load(.seq_cst) == 0) {
+        _ = conn.poll(500) catch |err| switch (err) {
+            error.ConnectionClosed => break,
+            else => return err,
+        };
+    }
+    try out.print("bye\n", .{});
+    try out.flush();
+}
+
+const DebugCtx = struct {
+    out: *Io.Writer,
+};
+
+fn onDebugMethodCall(ctx: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) bool {
+    _ = conn;
+    const c: *DebugCtx = @ptrCast(@alignCast(ctx.?));
+    c.out.print("method call: {s}.{s}\n", .{ msg.interface orelse "-", msg.member orelse "-" }) catch {};
+    c.out.flush() catch {};
+    return false;
+}
+
+fn onDebugSignal(ctx: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) void {
+    _ = conn;
+    const c: *DebugCtx = @ptrCast(@alignCast(ctx.?));
+    c.out.print("signal: {s}.{s}\n", .{ msg.interface orelse "-", msg.member orelse "-" }) catch {};
+    c.out.flush() catch {};
+}
+
+var stop_flag: std.atomic.Value(u32) = .init(0);
+
+fn onSignal(_: std.posix.SIG) callconv(.c) void {
+    stop_flag.store(1, .seq_cst);
+}
+
 test "version string is semver" {
     var it = std.mem.splitScalar(u8, version, '.');
     var n: usize = 0;
     while (it.next()) |_| n += 1;
     try std.testing.expectEqual(@as(usize, 3), n);
+}
+
+test {
+    _ = @import("dbus/wire.zig");
+    _ = @import("dbus/conn.zig");
 }

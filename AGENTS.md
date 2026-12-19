@@ -27,7 +27,7 @@ list and the decisions behind them.
 * `doc/plan.md` — goals, environment survey, decisions (D1–D12), architecture, icon states,
   config precedence, risks.
 * `doc/milestones.md` — roadmap M0–M5, deliverables and acceptance checks. **Current state:
-  M0 done, M1 next.**
+  M0 and M1 done, M2 next.**
 * `doc/protocols.md` — swaybar tray behavior, the D-Bus/SNI subset, Syncthing REST endpoints
   and events.
 * `doc/zig-0.17.md` — verified Zig 0.17 patterns, traps, build conventions, references.
@@ -35,7 +35,7 @@ list and the decisions behind them.
 ## Repository layout
 
 ```
-src/main.zig        entry point (flags/env wiring comes in M5; currently prints the version)
+src/main.zig        entry point; `--dbus-test` debug mode (M1); flags/env wiring comes in M5
 src/dbus/           M1: wire.zig (marshal/demarshal), conn.zig (auth, Hello, dispatch, names)
 src/tray.zig        M2: org.kde.StatusNotifierItem properties, methods, signals, re-registration
 src/config.zig      M3: flags/env + Syncthing config.xml discovery
@@ -190,7 +190,10 @@ Full details and snippets: `doc/zig-0.17.md`. Highlights:
 
 ## Current status and next step
 
-M0 (repo, build pipeline, docs, Zig 0.17 probe) is done. Next is **M1 — D-Bus transport**:
-`src/dbus/wire.zig` (marshal/demarshal + round-trip tests) and `src/dbus/conn.zig`
-(`DBUS_SESSION_BUS_ADDRESS` parsing, EXTERNAL auth, `Hello`, name acquisition, poll/dispatch).
-See `doc/milestones.md` for deliverables and acceptance checks.
+M0 (repo, build pipeline, docs, Zig 0.17 probe) and M1 (D-Bus transport: `src/dbus/wire.zig`,
+`src/dbus/conn.zig`, `--dbus-test` debug mode) are done. Next is **M2 — static tray icon**:
+`src/tray.zig` owning `org.kde.StatusNotifierItem-<pid>-1` and registering with
+`org.kde.StatusNotifierWatcher`, properties and `Activate`/`SecondaryActivate`/`ContextMenu`/
+`Scroll`, signals, re-registration on `NameOwnerChanged`, a placeholder pixmap from `src/icon.zig`,
+and left-click opening the Syncthing web UI. See `doc/milestones.md` for deliverables and
+acceptance checks.
